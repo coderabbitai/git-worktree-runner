@@ -52,7 +52,7 @@ _resolve_with_gitignore() {
   WARN_LOG="$TEST_REPO/.warn.log"
   : >"$WARN_LOG"
   log_warn() { printf '%s\n' "$*" >>"$WARN_LOG"; }
-  resolve_base_dir "$TEST_REPO" >/dev/null
+  GIT_CONFIG_GLOBAL=/dev/null resolve_base_dir "$TEST_REPO" >/dev/null
   if [ -s "$WARN_LOG" ]; then WARNED=1; else WARNED=0; fi
 }
 
@@ -71,11 +71,15 @@ _resolve_with_gitignore() {
   [ "$WARNED" = 0 ]
 }
 
-@test "gitignore check: bracket and dollar in dir name match literally" {
-  _resolve_with_gitignore 'a[b]' 'a[b]/*'
-  [ "$WARNED" = 0 ]
+@test "gitignore check: dollar and Git-escaped brackets follow Git ignore rules" {
   _resolve_with_gitignore 'dir$1' '/dir$1'
   [ "$WARNED" = 0 ]
+  # Unescaped [b] is a Git glob character class matching 'ab', not 'a[b]'.
+  _resolve_with_gitignore 'a[b]' 'a[b]/*'
+  [ "$WARNED" = 1 ]
   _resolve_with_gitignore 'a[b]' 'ab/'
   [ "$WARNED" = 1 ]
+  # Escaped \[b\] in .gitignore actually ignores a[b].
+  _resolve_with_gitignore 'a[b]' 'a\[b\]/*'
+  [ "$WARNED" = 0 ]
 }
