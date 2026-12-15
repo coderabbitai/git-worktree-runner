@@ -98,6 +98,32 @@ cmd_remove() {
   return "$had_failure"
 }
 
+# Status can enter initialized submodules even when .gitmodules is missing.
+# Walk the index's NUL-delimited gitlinks and check each repository first.
+_remove_preview_check_submodules() {
+  local record path parent current_dir="$PWD"
+  for parent in "$@"; do
+    if [[ . -ef "$parent" ]]; then
+      log_error "Cannot inspect cyclic submodule path: $PWD"
+      return 1
+    fi
+  done
+  while IFS= read -r -d '' record; do
+    # Only a successful index listing writes the empty end record.
+    [ -n "$record" ] || return 0
+    [[ "$record" == "160000 "* ]] || continue
+    path="${record#*$'\t'}"
+    [ -e "$path/.git" ] || continue
+    (
+      unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+      cd -P -- "$path" || return 1
+      _gtr_config_check || return 1
+      _remove_preview_check_submodules "$@" "$current_dir"
+    ) || return 1
+  done < <(git -c core.fsmonitor=false ls-files --stage -z && printf '\0')
+  return 1
+}
+
 # Check both sides of Git's worktree link in the directory we will inspect.
 # A registered path may have been replaced or pointed at a sibling checkout.
 _remove_preview_status() (
@@ -128,7 +154,8 @@ _remove_preview_status() (
     [ "$?" -eq 1 ] && [ -z "$branch_name" ] || return 1
   fi
 
-  # Status can run configured filters. Only inspect a checked configuration.
+  # Status can run configured filters. Only inspect checked configurations.
+  _remove_preview_check_submodules || return 1
   git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=none
 )
 

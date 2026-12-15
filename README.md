@@ -348,8 +348,9 @@ stay unchanged. An invalid target makes the command exit nonzero after it
 reports the remaining valid targets.
 
 Before reading status, the preview verifies the worktree registration and
-checks the target's Git configuration, including worktree-specific settings.
-It disables fsmonitor and optional index writes. Git can still run configured
+checks Git configuration for the target and its initialized submodules,
+including worktree-specific settings and included files. It disables fsmonitor
+and optional index writes. Git can still run configured
 clean or process filters, which may write their own state. Other Git
 restrictions and hook failures can prevent actual removal.
 

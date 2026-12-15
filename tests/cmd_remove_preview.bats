@@ -328,6 +328,48 @@ preview() {
   [[ "$output" == *"Dirty (tracked)"* ]]
 }
 
+@test "rm preview validates nested submodule config and includes before status" {
+  create_test_worktree topic
+  local source_repo="$BATS_TEST_TMPDIR/source" child="$TEST_WT_PATH/child module"
+  local nested="$child/nested" config_file include="$BATS_TEST_TMPDIR/included config"
+  git init -q "$source_repo"
+  printf 'original\n' > "$source_repo/tracked"
+  git -C "$source_repo" add tracked
+  git -C "$source_repo" -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false commit -qm initial
+  git -C "$TEST_WT_PATH" -c protocol.file.allow=always submodule add -q "$source_repo" "child module"
+  git -C "$child" -c protocol.file.allow=always submodule add -q "$source_repo" nested
+  git -C "$child" -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false commit -qam nested
+  git -C "$TEST_WT_PATH" add "child module"
+  git -C "$TEST_WT_PATH" commit -qm modules
+
+  config_file=$(git -C "$nested" rev-parse --absolute-git-dir)/config
+  git config -f "$include" status.showUntrackedFiles no
+  git -C "$nested" config include.path "$include"
+  printf 'changed\n' > "$nested/tracked"
+
+  # Record the boundary directly, without relying on a filter being invoked.
+  git() {
+    if [[ " $* " == *" status --porcelain=v1 "* ]]; then
+      touch "$BATS_TEST_TMPDIR/status-ran"
+    fi
+    command git "$@"
+  }
+  local file
+  for file in "$config_file" "$include"; do
+    chmod 0660 "$file"
+    run cmd_remove topic -n --force
+    chmod 0600 "$file"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Unsafe Git configuration"* ]]
+    [ ! -e "$BATS_TEST_TMPDIR/status-ran" ]
+  done
+  run cmd_remove topic -n
+  [ "$status" -eq 0 ]
+  [ -f "$BATS_TEST_TMPDIR/status-ran" ]
+  [[ "$output" == *"Dirty (tracked): yes"* ]]
+  [ "$(cat "$nested/tracked")" = changed ]
+}
+
 @test "rm preview reports untracked files even when Git status hides them" {
   create_test_worktree topic
   git config status.showUntrackedFiles no
