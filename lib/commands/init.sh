@@ -347,6 +347,7 @@ _init_emit_posix_trust_helpers() {
 
   # Keep the snapshot encoding and extraction identical to the CLI.
   _init_emit_snapshot_helpers
+  typeset -f _hooks_sha256 | sed 's/_hooks_sha256/__FUNC___sha256/g'
   typeset -f _hooks_repo_identity | sed 's/_hooks_repo_identity/__FUNC___hooks_repo_identity/g'
   typeset -f _hooks_history_matches | sed 's/_hooks_history_matches/__FUNC___hooks_history_matches/g'
   _init_emit_trust_storage_helpers |
@@ -354,23 +355,6 @@ _init_emit_posix_trust_helpers() {
 
   # Keep case patterns balanced inside this substitution for Bash 3.2's parser.
   template=$(cat <<'EOF'
-__FUNC___sha256() {
-__SHELL_PRELUDE__
-  local _gtr_input _gtr_digest
-  _gtr_input="$(cat; printf '.')"
-  _gtr_input="${_gtr_input%.}"
-  if command -v shasum >/dev/null 2>&1 &&
-    _gtr_digest="$(printf '%s' "$_gtr_input" | shasum -a 256 2>/dev/null)" &&
-    [ -n "$_gtr_digest" ]; then
-    printf '%s\n' "${_gtr_digest%% *}"
-    return 0
-  fi
-  command -v sha256sum >/dev/null 2>&1 || return 1
-  _gtr_digest="$(printf '%s' "$_gtr_input" | sha256sum)" || return 1
-  [ -n "$_gtr_digest" ] || return 1
-  printf '%s\n' "${_gtr_digest%% *}"
-}
-
 __FUNC___gtrconfig_path() {
 __SHELL_PRELUDE__
   local _gtr_git_common_dir _gtr_repo_root
@@ -455,7 +439,7 @@ EOF
 # Usage: _init_emit_fish_trust_helpers
 # Prints self-contained definitions with __FUNC__ placeholders; runs no hooks.
 _init_emit_fish_trust_helpers() {
-  local snapshot_helpers storage_helpers history_helper identity_helper
+  local snapshot_helpers storage_helpers history_helper identity_helper hash_helper
   # Quote for a Fish single-quoted string. Bash 3.2's parameter substitution
   # over-escapes single quotes here, so use sed for consistent generated code.
   snapshot_helpers=$(_init_emit_snapshot_helpers |
@@ -471,23 +455,10 @@ _init_emit_fish_trust_helpers() {
   identity_helper=$(typeset -f _hooks_repo_identity |
     sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
   printf "function __FUNC___hooks_repo_identity\n  command bash -c '%s\n_hooks_repo_identity \"\$1\"' bash \"\$argv[1]\"\nend\n" "$identity_helper"
+  hash_helper=$(typeset -f _hooks_sha256 |
+    sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
+  printf "function __FUNC___sha256\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
   cat <<'FISH'
-function __FUNC___sha256
-  set -l _gtr_input (string collect -N)
-  if command -q shasum
-    set -l _gtr_digest (printf '%s' "$_gtr_input" | shasum -a 256 2>/dev/null | cut -d' ' -f1)
-    if test $pipestatus[2] -eq 0; and test -n "$_gtr_digest"
-      printf '%s\n' $_gtr_digest
-      return 0
-    end
-  end
-  command -q sha256sum; or return 1
-  set -l _gtr_digest (printf '%s' "$_gtr_input" | sha256sum | cut -d' ' -f1)
-  test $pipestatus[2] -eq 0; or return 1
-  test -n "$_gtr_digest"; or return 1
-  printf '%s\n' $_gtr_digest
-end
-
 function __FUNC___gtrconfig_path
   set -l _gtr_git_common_dir (git rev-parse --git-common-dir 2>/dev/null)
   test -n "$_gtr_git_common_dir"; or return 1

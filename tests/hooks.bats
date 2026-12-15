@@ -10,7 +10,7 @@ setup() {
 }
 
 teardown() {
-  rm -rf "$XDG_CONFIG_HOME" "$BATS_TMPDIR/no-shasum-bin-$$"
+  rm -rf "$XDG_CONFIG_HOME"
   teardown_integration_repo
 }
 
@@ -69,7 +69,16 @@ EOF
   [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
 }
 
+@test "trust hashing rejects malformed digests when neither tool works" {
+  shasum() { printf 'invalid  -\n'; }
+  sha256sum() { return 1; }
+  run _hooks_content_hash 'definitions'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
 @test "trust markers work when shasum is not installed" {
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
   cat > "$TEST_REPO/.gtrconfig" <<'EOF'
 [hooks]
   postCd = echo hi
@@ -79,7 +88,7 @@ EOF
   expected="$(_hooks_file_hash "$TEST_REPO/.gtrconfig")"
 
   local no_shasum_path
-  no_shasum_path="$(path_without_command "$BATS_TMPDIR/no-shasum-bin-$$" shasum)"
+  no_shasum_path="$(trust_path_without_shasum "$BATS_TEST_TMPDIR/bin")"
 
   (
     PATH="$no_shasum_path"
@@ -104,7 +113,7 @@ EOF
   expected="$(_hooks_file_hash "$TEST_REPO/.gtrconfig")"
 
   local broken_shasum_path
-  broken_shasum_path="$(path_without_command "$BATS_TMPDIR/no-shasum-bin-$$" shasum)"
+  broken_shasum_path="$(trust_path_without_shasum "$BATS_TEST_TMPDIR/bin")"
   printf '#!/bin/sh\nexit 127\n' > "$broken_shasum_path/shasum"
   chmod +x "$broken_shasum_path/shasum"
 

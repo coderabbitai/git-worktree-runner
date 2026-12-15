@@ -125,23 +125,13 @@ SCRIPT
   export PATH="$MOCK_BIN_DIR:$PATH"
 }
 
-# Mirror every command on PATH into a new directory, leaving out one command,
-# so tests can simulate systems where that command is not installed.
-# Usage: path_without_command <bin_dir> <command>
-# Prints: the directory to use as PATH
-path_without_command() {
-  local bin_dir="$1" omitted="$2" dir entry name
-  mkdir -p "$bin_dir"
-  local IFS=:
-  for dir in $PATH; do
-    [ -d "$dir" ] || continue
-    for entry in "$dir"/*; do
-      [ -e "$entry" ] || continue
-      name="${entry##*/}"
-      [ "$name" = "$omitted" ] && continue
-      case "$entry" in /*) ;; *) entry="$PWD/$entry" ;; esac
-      [ -e "$bin_dir/$name" ] || ln -s "$entry" "$bin_dir/$name"
-    done
+# Expose only the tools needed by trust tests without linking the entire PATH.
+trust_path_without_shasum() {
+  local bin_dir="$1" name executable
+  mkdir -p "$bin_dir" || return 1
+  for name in bash sh fish zsh git basename dirname cat grep id ls mkdir mktemp mv od paste readlink rm sed sha256sum stat tr uname; do
+    executable=$(type -P "$name") || continue
+    ln -s "$executable" "$bin_dir/$name" || return 1
   done
-  printf "%s" "$bin_dir"
+  printf '%s' "$bin_dir"
 }

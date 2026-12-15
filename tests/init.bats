@@ -180,7 +180,7 @@ CFG
   fi
 
   if [ "$without_shasum" -eq 1 ]; then
-    fish_path=$(path_without_command "$root/bin" shasum)
+    fish_path=$(trust_path_without_shasum "$root/bin")
   fi
 
   PATH="$fish_path" XDG_CONFIG_HOME="$xdg" fish -c '
@@ -556,10 +556,10 @@ run_generated_v2_trust_upgrade() (
   [[ "$output" == *"git gtr list --porcelain"* ]]
 }
 
-@test "generated bash wrapper recognizes trust markers when shasum is not installed" {
-  local root repo xdg no_shasum_path
+check_generated_hash_fallback() {
+  local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg bin_dir
+  require_runtime_shell "$shell_name"
   command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
-  root=$(mktemp -d)
   repo="$root/repo"
   xdg="$root/xdg"
 
@@ -579,45 +579,28 @@ CFG
     _hooks_mark_trusted "$repo/.gtrconfig"
   )
 
-  no_shasum_path=$(path_without_command "$root/bin" shasum)
-  run env PATH="$no_shasum_path" bash -c 'eval "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"' \
-    _ "$(cmd_init bash)" "$repo/.gtrconfig" "$xdg/gtr/trusted"
-  rm -rf "$root"
-
-  [ "$status" -eq 0 ]
+  bin_dir=$(trust_path_without_shasum "$root/bin")
+  cmd_init "$shell_name" > "$root/init"
+  local state
+  for state in missing broken; do
+    if [ "$state" = broken ]; then
+      printf '#!/bin/sh\nexit 127\n' > "$bin_dir/shasum"
+      chmod +x "$bin_dir/shasum"
+    fi
+    run env PATH="$bin_dir" "$shell_name" -c '
+      compdef() { :; }
+      source "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"
+    ' _ "$root/init" "$repo/.gtrconfig" "$xdg/gtr/trusted"
+    [ "$status" -eq 0 ]
+  done
 }
 
-@test "generated bash wrapper recognizes trust markers when shasum cannot run" {
-  local root repo xdg broken_shasum_path
-  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
-  root=$(mktemp -d)
-  repo="$root/repo"
-  xdg="$root/xdg"
+@test "generated bash wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback bash
+}
 
-  git init --quiet "$repo"
-  git -C "$repo" config user.name "Test User"
-  git -C "$repo" config user.email "test@example.com"
-  git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
-  cat > "$repo/.gtrconfig" <<'CFG'
-[hooks]
-  postCd = echo hi
-CFG
-
-  (
-    export XDG_CONFIG_HOME="$xdg"
-    # shellcheck disable=SC1091
-    . "$PROJECT_ROOT/lib/hooks.sh"
-    _hooks_mark_trusted "$repo/.gtrconfig"
-  )
-
-  broken_shasum_path=$(path_without_command "$root/bin" shasum)
-  printf '#!/bin/sh\nexit 127\n' > "$broken_shasum_path/shasum"
-  chmod +x "$broken_shasum_path/shasum"
-  run env PATH="$broken_shasum_path" bash -c 'eval "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"' \
-    _ "$(cmd_init bash)" "$repo/.gtrconfig" "$xdg/gtr/trusted"
-  rm -rf "$root"
-
-  [ "$status" -eq 0 ]
+@test "generated zsh wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback zsh
 }
 
 @test "zsh output validates trust marker contents" {
