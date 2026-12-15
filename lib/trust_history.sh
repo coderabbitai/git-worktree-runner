@@ -4,15 +4,23 @@
 # Preserve trailing newlines so either tool hashes the exact same trust record.
 # A broken Perl installation can leave shasum on PATH but unable to run.
 _hooks_sha256() {
-  local input digest tool
-  input=$(cat && printf '.') || return 1
+  local input digest tool remaining="${PATH:-}:" dir search_path=""
+  # Trust checks run after cd. Never look up a verifier relative to a checkout.
+  while [ -n "$remaining" ]; do
+    dir=${remaining%%:*}
+    remaining=${remaining#*:}
+    case "$dir" in /*) search_path="${search_path:+$search_path:}$dir" ;; esac
+  done
+  [ -n "$search_path" ] || return 1
+  local PATH="$search_path"
+
+  input=$(command cat && printf '.') || return 1
   input=${input%.}
   for tool in shasum sha256sum; do
-    command -v "$tool" >/dev/null 2>&1 || continue
     if [ "$tool" = shasum ]; then
-      digest=$(printf '%s' "$input" | shasum -a 256 2>/dev/null) || continue
+      digest=$(printf '%s' "$input" | command shasum -a 256 2>/dev/null) || continue
     else
-      digest=$(printf '%s' "$input" | sha256sum 2>/dev/null) || continue
+      digest=$(printf '%s' "$input" | command sha256sum 2>/dev/null) || continue
     fi
     digest=${digest%% *}
     case "$digest" in *[!0-9a-f]*) continue ;; esac

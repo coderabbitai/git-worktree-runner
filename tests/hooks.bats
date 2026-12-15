@@ -70,11 +70,30 @@ EOF
 }
 
 @test "trust hashing rejects malformed digests when neither tool works" {
-  shasum() { printf 'invalid  -\n'; }
-  sha256sum() { return 1; }
-  run _hooks_content_hash 'definitions'
+  local bin_dir="$BATS_TEST_TMPDIR/bin"
+  mkdir "$bin_dir"
+  ln -s "$(type -P cat)" "$bin_dir/cat"
+  printf '#!/bin/sh\necho invalid\n' > "$bin_dir/shasum"
+  chmod +x "$bin_dir/shasum"
+  PATH="$bin_dir" run _hooks_content_hash 'definitions'
   [ "$status" -ne 0 ]
   [ -z "$output" ]
+}
+
+@test "trust hashing ignores empty and relative PATH entries after changing directory" {
+  local expected bin_dir="$BATS_TEST_TMPDIR/absolute bin" tool=sha256sum
+  type -P sha256sum >/dev/null || tool=shasum
+  expected=$(_hooks_content_hash 'definitions')
+  mkdir "$bin_dir" relative
+  ln -s "$(type -P cat)" "$bin_dir/cat"
+  ln -s "$(type -P "$tool")" "relative/$tool"
+  ln -s "$(type -P "$tool")" "./$tool"
+  (
+    PATH=":relative:.:$bin_dir:"
+    if _hooks_content_hash 'definitions'; then return 1; fi
+    PATH="$bin_dir:$TEST_REPO/relative"
+    [ "$(_hooks_content_hash 'definitions')" = "$expected" ]
+  )
 }
 
 @test "trust markers work when shasum is not installed" {
