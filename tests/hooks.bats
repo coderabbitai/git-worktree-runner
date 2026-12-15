@@ -19,30 +19,52 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
-@test "_hooks_phase_status reports none without configured hooks" {
-  [ "$(_hooks_phase_status postCreate)" = "none" ]
+@test "run_hooks reports none without configured hooks" {
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "none" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted git config hooks" {
+@test "run_hooks reports ran for trusted git config hooks" {
   git config --add gtr.hook.postCreate "echo local"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports skipped-untrusted for untrusted file hooks" {
+@test "run_hooks reports skipped-untrusted for untrusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "skipped-untrusted" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "skipped-untrusted" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted file hooks" {
+@test "empty untrusted hook records do not count as skipped commands" {
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = none ]
+
+  git config --add gtr.hook.postCreate "touch native-ran"
+  run_hooks postCreate
+  [ -f "$TEST_REPO/native-ran" ]
+  [ "$_gtr_hook_status" = ran ]
+
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "touch shared-ran"
+  run_hooks postCreate
+  [ ! -e "$TEST_REPO/shared-ran" ]
+  [ "$_gtr_hook_status" = partial ]
+}
+
+@test "run_hooks reports ran for trusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
   _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports partial for runnable and untrusted hooks" {
+@test "run_hooks reports partial for runnable and untrusted hooks" {
   git config --add gtr.hook.postCreate "echo local"
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "partial" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "partial" ]
 }
 
 @test "_hooks_file_hash matches the init wrapper trust hash" {
@@ -67,6 +89,43 @@ EOF
   expected="$(git config -f "$TEST_REPO/.gtrconfig" -z --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$' 2>/dev/null | od -An -v -tx1 | tr -d ' \n' | { encoded=$(cat); printf '%s\n' "$encoded"; } | shasum -a 256 | cut -d' ' -f1)"
 
   [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
+}
+
+@test "trust hashing rejects malformed digests when neither tool works" {
+  use_hash_fixture "$BATS_TEST_TMPDIR/bin" malformed
+  run _hooks_content_hash 'definitions'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "trust hashing ignores checkout tools on absolute, relative and empty PATH entries" {
+  local expected tool
+  expected=$(_hooks_content_hash 'definitions')
+  mkdir -p "$TEST_REPO/local tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$PWD/lookup-log"\nexit 1\n' > "$TEST_REPO/local tools/$tool"
+    chmod +x "$TEST_REPO/local tools/$tool"
+    ln -s "local tools/$tool" "$tool"
+  done
+  local actual
+  actual=$(PATH=":$TEST_REPO/local tools:.:local tools:$PATH" _hooks_content_hash 'definitions') || true
+  [ ! -e "$TEST_REPO/lookup-log" ]
+  [ "$actual" = "$expected" ]
+}
+
+@test "trust markers work with missing or broken system shasum" {
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo hi'
+  local expected state
+  expected=$(_hooks_file_hash "$TEST_REPO/.gtrconfig")
+  for state in missing broken; do
+    (
+      use_hash_fixture "$BATS_TEST_TMPDIR/$state" "$state"
+      [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
+      _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+      _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+    )
+  done
 }
 
 @test "_hooks_mark_trusted creates a marker recognized by _hooks_are_trusted" {

@@ -155,18 +155,18 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 17 checks continuity with approved repository history (trust v4).
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-17}"
+  # Schema 20 restricts hash tools without changing Fish's Bash lookup.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-20}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
-  local first_line cached_output
+  # One read keeps the stamp and body together across atomic replacements.
+  local cached_output
   if _init_cache_is_safe "$cache_dir" "$cache_file" 2>/dev/null &&
     [ -f "$cache_file" ] &&
-    first_line="$(head -1 "$cache_file" 2>/dev/null)" &&
-    [ "$first_line" = "$cache_stamp" ] &&
-    cached_output="$(tail -n +2 "$cache_file" 2>/dev/null)"; then
-    printf '%s\n' "$cached_output"
+    cached_output="$(cat "$cache_file" 2>/dev/null)" &&
+    [[ "$cached_output" == "$cache_stamp"$'\n'* ]]; then
+    printf '%s\n' "${cached_output#*$'\n'}"
     return 0
   fi
 
@@ -347,6 +347,7 @@ _init_emit_posix_trust_helpers() {
 
   # Keep the snapshot encoding and extraction identical to the CLI.
   _init_emit_snapshot_helpers
+  typeset -f _hooks_sha256 | sed 's/_hooks_sha256/__FUNC___sha256/g'
   typeset -f _hooks_repo_identity | sed 's/_hooks_repo_identity/__FUNC___hooks_repo_identity/g'
   typeset -f _hooks_history_matches | sed 's/_hooks_history_matches/__FUNC___hooks_history_matches/g'
   _init_emit_trust_storage_helpers |
@@ -376,7 +377,7 @@ __SHELL_PRELUDE__
     _gtr_hook_defs="$(__FUNC___hooks_read_definitions "$_gtr_config_file")" || return 1
   fi
   [ -n "$_gtr_hook_defs" ] || return 1
-  printf '%s\n' "$_gtr_hook_defs" | shasum -a 256 | cut -d' ' -f1
+  printf '%s\n' "$_gtr_hook_defs" | __FUNC___sha256
 }
 
 __FUNC___hooks_repo_root() {
@@ -404,7 +405,7 @@ __SHELL_PRELUDE__
   _gtr_hook_hash="$(__FUNC___hooks_current_content_hash "$_gtr_config_file" "$_gtr_definitions" 2>/dev/null)" || return 1
   _gtr_repo_root="$(__FUNC___hooks_repo_root "$_gtr_config_file" 2>/dev/null)" || return 1
   _gtr_repo_identity="$(__FUNC___hooks_repo_identity "$_gtr_repo_root" 2>/dev/null)" || return 1
-  printf 'v4\n%s\n%s\n%s\n' "$_gtr_repo_root" "$_gtr_repo_identity" "$_gtr_hook_hash" | shasum -a 256 | cut -d' ' -f1
+  printf 'v4\n%s\n%s\n%s\n' "$_gtr_repo_root" "$_gtr_repo_identity" "$_gtr_hook_hash" | __FUNC___sha256
 }
 
 __FUNC___hooks_marker_matches_config() {
@@ -438,7 +439,7 @@ EOF
 # Usage: _init_emit_fish_trust_helpers
 # Prints self-contained definitions with __FUNC__ placeholders; runs no hooks.
 _init_emit_fish_trust_helpers() {
-  local snapshot_helpers storage_helpers history_helper identity_helper
+  local snapshot_helpers storage_helpers history_helper identity_helper hash_helper
   # Quote for a Fish single-quoted string. Bash 3.2's parameter substitution
   # over-escapes single quotes here, so use sed for consistent generated code.
   snapshot_helpers=$(_init_emit_snapshot_helpers |
@@ -454,6 +455,10 @@ _init_emit_fish_trust_helpers() {
   identity_helper=$(typeset -f _hooks_repo_identity |
     sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
   printf "function __FUNC___hooks_repo_identity\n  command bash -c '%s\n_hooks_repo_identity \"\$1\"' bash \"\$argv[1]\"\nend\n" "$identity_helper"
+  hash_helper=$(typeset -f _hooks_sha256 |
+    sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
+  # Use the same Bash as the other Fish helpers. _hooks_sha256 sets its own PATH.
+  printf "function __FUNC___sha256\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
   cat <<'FISH'
 function __FUNC___gtrconfig_path
   set -l _gtr_git_common_dir (git rev-parse --git-common-dir 2>/dev/null)
@@ -475,7 +480,7 @@ function __FUNC___hooks_current_content_hash
     set _gtr_hook_defs (__FUNC___hooks_read_definitions "$_gtr_config_file")
   end
   test -n "$_gtr_hook_defs"; or return 1
-  printf '%s\n' "$_gtr_hook_defs" | shasum -a 256 | cut -d' ' -f1
+  printf '%s\n' "$_gtr_hook_defs" | __FUNC___sha256
 end
 
 function __FUNC___hooks_repo_root
@@ -503,7 +508,7 @@ function __FUNC___hooks_current_trust_key
   set -l _gtr_repo_identity (__FUNC___hooks_repo_identity "$_gtr_repo_root" 2>/dev/null | string collect)
   test $pipestatus[1] -eq 0; or return 1
   test -n "$_gtr_repo_identity"; or return 1
-  printf 'v4\n%s\n%s\n%s\n' "$_gtr_repo_root" "$_gtr_repo_identity" "$_gtr_hook_hash" | shasum -a 256 | cut -d' ' -f1
+  printf 'v4\n%s\n%s\n%s\n' "$_gtr_repo_root" "$_gtr_repo_identity" "$_gtr_hook_hash" | __FUNC___sha256
 end
 
 function __FUNC___hooks_marker_matches_config

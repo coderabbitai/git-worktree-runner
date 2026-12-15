@@ -1,6 +1,31 @@
 #!/usr/bin/env bash
 # Shared by CLI trust checks and the self-contained generated shell helpers.
 
+# Preserve trailing newlines so either tool hashes the exact same trust record.
+# A broken Perl installation can leave shasum on PATH but unable to run.
+_hooks_sha256() {
+  local input digest tool
+  # Verification precedes approval. Even absolute PATH entries can point
+  # inside a checkout. Use only system tools, including for subprocesses.
+  local PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+  input=$(command cat && printf '.') || return 1
+  input=${input%.}
+  for tool in shasum sha256sum; do
+    if [ "$tool" = shasum ]; then
+      digest=$(printf '%s' "$input" | command shasum -a 256 2>/dev/null) || continue
+    else
+      digest=$(printf '%s' "$input" | command sha256sum 2>/dev/null) || continue
+    fi
+    digest=${digest%% *}
+    case "$digest" in *[!0-9a-f]*) continue ;; esac
+    [ "${#digest}" -eq 64 ] || continue
+    printf '%s\n' "$digest"
+    return 0
+  done
+  return 1
+}
+
 # Bind approval to both the Git directory and its object database. Replacing
 # children while retaining only .git must not preserve the repository identity.
 # Normal commits, repacks and linked worktrees retain these directory instances.

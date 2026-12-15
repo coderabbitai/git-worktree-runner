@@ -271,9 +271,9 @@ _cmd_create_impl() {
   fi
 
   # Run post-create hooks (unless --no-hooks)
-  local hook_status="disabled"
+  # run_hooks sets this local from the records it actually dispatched.
+  local _gtr_hook_status="disabled"
   if [ "$skip_hooks" -eq 0 ]; then
-    hook_status=$(_hooks_phase_status postCreate)
     if ! run_hooks_in postCreate "$worktree_path" \
       REPO_ROOT="$repo_root" \
       WORKTREE_PATH="$worktree_path" \
@@ -286,7 +286,7 @@ _cmd_create_impl() {
   log_info "Worktree created: $worktree_path"
 
   if [ "$porcelain" -eq 1 ]; then
-    _create_print_porcelain "$worktree_path" "$branch_name" "$hook_status" >&3
+    _create_print_porcelain "$worktree_path" "$branch_name" "$_gtr_hook_status" >&3
     return 0
   fi
 
