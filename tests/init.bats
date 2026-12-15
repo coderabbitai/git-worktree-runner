@@ -144,7 +144,7 @@ SCRIPT
 # Exercise generated Fish hooks against a trusted or untrusted shared config.
 run_generated_fish_gtrconfig_post_cd_hooks() {
   local trust_state="$1"
-  local without_shasum="${2:-0}"
+  local shasum_state="${2:-normal}"
   local root repo wt xdg init_file fish_path
 
   root=$(cd -P "$(mktemp -d)" && pwd)
@@ -179,8 +179,12 @@ CFG
     )
   fi
 
-  if [ "$without_shasum" -eq 1 ]; then
-    fish_path=$(trust_path_without_shasum "$root/bin")
+  if [ "$shasum_state" != normal ]; then
+    fish_path=$(trust_path_without_shasum "$root/bin") || return 1
+    if [ "$shasum_state" = broken ]; then
+      printf '#!/bin/sh\nexit 127\n' > "$fish_path/shasum"
+      chmod +x "$fish_path/shasum"
+    fi
   fi
 
   PATH="$fish_path" XDG_CONFIG_HOME="$xdg" fish -c '
@@ -687,16 +691,18 @@ CFG
   [ "$hook_pwd_line" = "$wt_line" ]
 }
 
-@test "fish generated postCd trusts gtrconfig hooks when shasum is unavailable" {
+@test "fish generated postCd trusts gtrconfig hooks with missing or broken shasum" {
   require_runtime_shell fish
   command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
 
-  run run_generated_fish_gtrconfig_post_cd_hooks trusted 1
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"RC=0"* ]]
-  [[ "$output" == *"HOOK_ORDER=second"* ]]
-  [[ "$output" == *"STDERR="* ]]
+  local state
+  for state in missing broken; do
+    run run_generated_fish_gtrconfig_post_cd_hooks trusted "$state"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"RC=0"* ]]
+    [[ "$output" == *"HOOK_ORDER=second"* ]]
+    [[ "$output" == *"STDERR="* ]]
+  done
 }
 
 # ── new/pr --cd wrapper support ─────────────────────────────────────────────
