@@ -572,6 +572,25 @@ run_generated_v2_trust_upgrade() (
   done
 }
 
+@test "Fish hash helper can use Bash installed outside the system hash directories" {
+  require_runtime_shell fish
+  local root="$BATS_TEST_TMPDIR" expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  cmd_init fish > "$root/init"
+  mkdir "$root/tools"
+  cat > "$root/tools/bash" <<'SH'
+#!/bin/sh
+echo used > "$BASH_LOG"
+exec "$REAL_BASH" "$@"
+SH
+  chmod +x "$root/tools/bash"
+  run env PATH="$root/tools:$PATH" REAL_BASH="$(type -P bash)" BASH_LOG="$root/bash.log" \
+    fish -c 'source "$argv[1]"; printf "definitions\n" | gtr_sha256' -- "$root/init"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+  [ -f "$root/bash.log" ]
+}
+
 check_generated_hash_fallback() {
   local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg
   require_runtime_shell "$shell_name"
@@ -1248,14 +1267,14 @@ CFG
   mkdir -p "$XDG_CACHE_HOME/gtr"
   for shell_name in bash zsh fish; do
     for func_name in gtr gwtr; do
-      for schema in 18 17 16 15 14 13 12 11 10 9 8 7 6; do
+      for schema in 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
         cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
         printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
           "$schema" "$func_name" "$shell_name" > "$cache_file"
         run cmd_init "$shell_name" --as "$func_name"
         [ "$status" -eq 0 ]
         [[ "$output" != *old-cache* ]]
-        [[ "$(head -1 "$cache_file")" == *"init=19"* ]]
+        [[ "$(head -1 "$cache_file")" == *"init=20"* ]]
       done
     done
   done
@@ -1284,15 +1303,15 @@ run_documented_init_upgrade() (
     if [ "$shell_name" = zsh ]; then
       snippet='compdef() { :; }'$'\n'"$snippet"
     fi
-    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do
+    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
       version="$cli_version"
-      [ "$schema" != 19 ] || version=old-version
+      [ "$schema" != 20 ] || version=old-version
       printf '# gtr-cache: version=%s init=%s func=gtr shell=%s\n' \
         "$version" "$schema" "$shell_name" > "$cache_file"
       printf '%s\n' 'echo stale > "$STALE_CACHE_MARKER"' >> "$cache_file"
       "$shell_name" -c "$snippet"
       [ ! -f "$STALE_CACHE_MARKER" ]
-      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=19 "* ]]
+      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=20 "* ]]
     done
   done
 )

@@ -155,8 +155,8 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 19 restricts trust hashing to system tools in all generated shells.
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-19}"
+  # Schema 20 restricts hash tools without changing Fish's Bash lookup.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-20}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
@@ -457,7 +457,8 @@ _init_emit_fish_trust_helpers() {
   printf "function __FUNC___hooks_repo_identity\n  command bash -c '%s\n_hooks_repo_identity \"\$1\"' bash \"\$argv[1]\"\nend\n" "$identity_helper"
   hash_helper=$(typeset -f _hooks_sha256 |
     sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
-  printf "function __FUNC___sha256\n  set -lx PATH /usr/bin /bin /usr/sbin /sbin\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
+  # Use the same Bash as the other Fish helpers. _hooks_sha256 sets its own PATH.
+  printf "function __FUNC___sha256\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
   cat <<'FISH'
 function __FUNC___gtrconfig_path
   set -l _gtr_git_common_dir (git rev-parse --git-common-dir 2>/dev/null)

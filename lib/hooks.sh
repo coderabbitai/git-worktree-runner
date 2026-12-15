@@ -370,7 +370,8 @@ _hooks_get_trusted() {
     file_hooks=$(_hooks_definitions_get "$definitions" "hooks.$phase" null |
       od -An -v -tx1 | tr -d ' \n')
     if ! _hooks_snapshot_is_trusted "$config_file" "$definitions"; then
-      if [ -n "$file_hooks" ]; then
+      # Empty values encode as 00 delimiters only. They would never dispatch.
+      if [[ "$file_hooks" == *[!0]* ]]; then
         _gtr_hook_status=skipped-untrusted
         log_warn "Untrusted .gtrconfig hooks for '$phase' phase — skipping"
         log_warn "Review hooks in $config_file, then run: git gtr trust"

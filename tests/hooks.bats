@@ -36,6 +36,23 @@ teardown() {
   [ "$_gtr_hook_status" = "skipped-untrusted" ]
 }
 
+@test "empty untrusted hook records do not count as skipped commands" {
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = none ]
+
+  git config --add gtr.hook.postCreate "touch native-ran"
+  run_hooks postCreate
+  [ -f "$TEST_REPO/native-ran" ]
+  [ "$_gtr_hook_status" = ran ]
+
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "touch shared-ran"
+  run_hooks postCreate
+  [ ! -e "$TEST_REPO/shared-ran" ]
+  [ "$_gtr_hook_status" = partial ]
+}
+
 @test "run_hooks reports ran for trusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
   _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
