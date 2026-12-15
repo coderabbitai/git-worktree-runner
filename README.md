@@ -341,30 +341,27 @@ git gtr rm feature/auth -n
 git gtr rm feature/auth feature/api --dry-run --delete-branch --force
 ```
 
-`rm --dry-run` (`-n`) reports resolved paths, branches (including detached HEAD),
-tracked changes, untracked files and locks without deleting anything, running
-preRemove/postRemove hooks, or changing hook trust state. Invalid targets produce
-a non-zero exit status while other valid targets are still reported. A preview
-is advisory: hooks and other Git removal restrictions are not evaluated. The status
-check disables fsmonitor and optional index writes, but configured clean/process
-filters can still run and write their own state.
+`git gtr rm --dry-run` (`-n`) shows each worktree's path, branch or detached
+HEAD, tracked changes, untracked files, and lock status. It skips removal,
+branch deletion, and the `preRemove` and `postRemove` hooks. Hook approvals
+stay unchanged. An invalid target makes the command exit nonzero after it
+reports the remaining valid targets.
 
-Without `--force`, modified tracked files block removal. Protection for untracked
-files depends on Git status settings: for example, `status.showUntrackedFiles=no`
-can allow actual removal to delete them. The preview explicitly includes untracked
-files even when that setting hides them; its report is advisory. `--force` can
-discard modified and untracked files. Ignored files do not block removal and are
-also removed with the worktree. Locked worktrees remain blocked even with the
-existing single `--force`.
+The preview disables fsmonitor and optional index writes. Git can still run
+configured clean or process filters, which may write their own state. Other
+Git restrictions and hook failures can prevent actual removal.
 
-With `--delete-branch`, the preview counts branch commits not reachable from a
-verified base: the default remote/branch selected by `new`, preferring its local
-remote-tracking ref, then the corresponding local branch. It reports an unknown
-count if a tip is missing or shallow history affects either tip.
-It never fetches. Remote-tracking refs may be stale. Reachability is **not** a
-merged/unmerged judgment: squash merges and rebases can leave different commit
-identities even when the changes were integrated. Actual branch deletion still
-uses the existing `git branch -D` behavior.
+- Modified tracked files block removal without `--force`. A locked worktree
+  remains blocked even with GTR's single `--force`.
+- The preview shows untracked files even when `status.showUntrackedFiles=no`
+  hides them. With that setting Git can delete them without `--force`.
+  Ignored files can also be lost during removal.
+- With `--delete-branch`, the preview counts branch commits unreachable from
+  the default base selected by `new`. It checks the local remote-tracking ref
+  first, then the corresponding local branch, without fetching. Missing refs
+  or incomplete history produce an unknown count. Remote-tracking refs can
+  be stale, and squash merges or rebases can change commit identities. The
+  count alone cannot tell you whether the changes were merged.
 
 ### `git gtr mv <old> <new> [--force] [--yes]`
 

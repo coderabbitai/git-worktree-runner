@@ -218,11 +218,11 @@ git gtr rm - Remove worktree(s)
 
 Usage: git gtr rm <branch> [<branch>...] [options]
 
-Removes one or more worktrees by branch name. Runs pre-remove and
-post-remove hooks unless --force is used to override hook failures.
+Removes one or more worktrees. Real removal runs pre-remove and post-remove
+hooks. --force allows removal to continue after a pre-remove hook fails.
 
 Options:
-  --dry-run, -n       Preview paths, changes, locks and branch reachability; run no hooks
+  --dry-run, -n       Preview paths, changes and locks without running removal hooks
   --delete-branch     Also delete the git branch after removing the worktree
   --force             Force removal even if worktree has uncommitted changes
   --yes               Skip confirmation prompts
@@ -234,11 +234,12 @@ Examples:
   git gtr rm feat-1 feat-2 feat-3               # Remove multiple
   git gtr rm my-feature --force --yes           # Force, no prompts
 
-Dry-run uses locally verified default remote/branch refs (same selection as new),
-falling back to the selected local branch or reporting unknown. Reachability
-counts are not merge verdicts: squash/rebase can mislead; remote refs may be stale.
---force can discard uncommitted/untracked files; locked worktrees remain blocked.
-Dry-run never runs hooks or changes trust. Other Git restrictions are not checked.
+With --delete-branch, the preview counts commits unreachable from the local
+default base without fetching. Missing refs or incomplete history give an
+unknown count. Squash merges, rebases and stale refs can mislead.
+--force can discard uncommitted work. Locked worktrees remain blocked.
+Ignored files and untracked files hidden by status.showUntrackedFiles=no
+can be deleted even without --force. Git status filters may run during preview.
 EOF
 }
 

@@ -19,6 +19,12 @@ cmd_remove() {
   local dry_run="${_arg_dry_run:-0}"
   local had_failure=0
 
+  if [ "$dry_run" -eq 1 ]; then
+    # Keep status and history inspection local, including in partial clones.
+    # Older Git versions use the transport allowlist to prevent lazy fetches.
+    local -x GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL="" GIT_OPTIONAL_LOCKS=0
+  fi
+
   resolve_repo_context || exit 1
 
   local repo_root="$_ctx_repo_root" base_dir="$_ctx_base_dir" prefix="$_ctx_prefix"
@@ -97,7 +103,7 @@ cmd_remove() {
 _remove_preview() {
   local repo_root="$1" worktree_path="$2" branch_name="$3" delete_branch="$4" force="$5"
   local state status_output line dirty=no untracked=no locked=no
-  [ "$branch_name" != "(detached)" ] || branch_name=""
+  # A detached checkout has an empty branch. '(detached)' is a legal branch.
   printf '[dry-run] Worktree: %s\n' "$(_tsv_escape_field "$worktree_path")"
   printf '  Branch: %s\n' "${branch_name:-detached HEAD}"
   if [ ! -d "$worktree_path" ]; then
@@ -105,11 +111,17 @@ _remove_preview() {
     return 1
   fi
   state=$(worktree_status "$worktree_path") || return 1
-  [ "$state" != locked ] || locked=yes
+  case "$state" in
+    locked) locked=yes ;;
+    missing|prunable)
+      log_error "Cannot inspect unregistered or stale worktree: $worktree_path"
+      return 1
+      ;;
+  esac
   # Avoid refreshing/writing the index. Disable fsmonitor to avoid invoking a
   # configured external helper while inspecting the worktree. Configured clean/process
   # filters may still run and write their own state during this status check.
-  if ! status_output=$(GIT_OPTIONAL_LOCKS=0 git -C "$worktree_path" -c core.fsmonitor=false \
+  if ! status_output=$(git -C "$worktree_path" -c core.fsmonitor=false \
     status --porcelain=v1 --untracked-files=all --ignore-submodules=none); then
     log_error "Cannot inspect worktree: $worktree_path"
     return 1
@@ -133,6 +145,7 @@ EOF
     printf '  Warning: status.showUntrackedFiles=no can allow removal to delete untracked files even without --force.\n'
   fi
   printf '  Warning: --force can discard uncommitted changes and untracked files.\n'
+  printf '  Ignored files can be deleted even without --force.\n'
   printf '  Hooks: preRemove/postRemove not executed; trust state unchanged.\n'
   if [ "$delete_branch" -eq 1 ]; then
     if [ -n "$branch_name" ]; then
@@ -144,6 +157,13 @@ EOF
   printf '  Advisory only: hooks and other Git removal restrictions are not evaluated.\n'
 }
 
+# Resolve only exact refs. rev-parse alone also accepts expressions like main~1.
+_remove_preview_commit() {
+  local oid
+  oid=$(git show-ref --verify --hash "$1" 2>/dev/null) || return 1
+  git rev-parse --verify "$oid^{commit}" 2>/dev/null
+}
+
 # Report advisory reachability against a verified local default-base ref; never fetch.
 # Usage: _remove_preview_branch repo_root branch_name
 _remove_preview_branch() {
@@ -153,13 +173,13 @@ _remove_preview_branch() {
   # Follow new's default selection, but never treat its last-resort name as
   # evidence that a ref exists. Fully qualified refs avoid tag ambiguity.
   for candidate in "refs/remotes/$remote/$default_branch" "refs/heads/$default_branch"; do
-    if base_oid=$(git rev-parse --verify "$candidate^{commit}" 2>/dev/null); then
+    if base_oid=$(_remove_preview_commit "$candidate"); then
       base_ref="$candidate"
       break
     fi
   done
   printf '  Branch deletion requested: %s (git branch -D).\n' "$branch_name"
-  if [ -z "$base_ref" ] || ! branch_oid=$(git rev-parse --verify "refs/heads/$branch_name^{commit}" 2>/dev/null); then
+  if [ -z "$base_ref" ] || ! branch_oid=$(_remove_preview_commit "refs/heads/$branch_name"); then
     printf '  Commits not reachable from base: unknown (no verified base or branch tip).\n'
   elif ! _remove_preview_history_complete "$base_oid" "$branch_oid"; then
     printf '  Commits not reachable from base: unknown (incomplete history).\n'

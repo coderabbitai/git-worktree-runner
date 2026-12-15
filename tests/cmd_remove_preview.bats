@@ -86,6 +86,7 @@ preview() {
   run preview topic -n
   [ "$status" -eq 0 ]
   [[ "$output" == *"Dirty (tracked): no; untracked: no"* ]]
+  [[ "$output" == *"Ignored files can be deleted even without --force"* ]]
   [ -f "$TEST_WT_PATH/ignored" ]
 }
 
@@ -98,6 +99,26 @@ preview() {
   [[ "$output" == *"single --force cannot remove"* ]]
   git worktree list --porcelain | grep '^locked'
   git worktree unlock "$TEST_WT_PATH"
+}
+
+@test "rm preview prevents lazy fetches and optional writes only during preview" {
+  create_test_worktree topic
+  unset GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_OPTIONAL_LOCKS
+  git() {
+    case " $* " in
+      *" status --porcelain=v1 "*|*" rev-list --count "*)
+        if [ "${GIT_NO_LAZY_FETCH:-}" = 1 ] && [ "${GIT_ALLOW_PROTOCOL-unset}" = "" ] &&
+          [ "${GIT_OPTIONAL_LOCKS:-}" = 0 ]; then
+          printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/local-only"
+        fi
+        ;;
+    esac
+    command git "$@"
+  }
+  cmd_remove topic --dry-run --delete-branch
+  grep -q 'status --porcelain=v1' "$BATS_TEST_TMPDIR/local-only"
+  grep -q 'rev-list --count' "$BATS_TEST_TMPDIR/local-only"
+  [ -z "${GIT_NO_LAZY_FETCH+x}${GIT_ALLOW_PROTOCOL+x}${GIT_OPTIONAL_LOCKS+x}" ]
 }
 
 @test "rm preview uses verified local default branch when no remote ref exists" {
@@ -182,6 +203,28 @@ preview() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"Commits not reachable from refs/heads/main: 1"* ]]
   [[ "$output" == *"not a merged/unmerged judgment; squash/rebase can mislead"* ]]
+}
+
+@test "rm preview distinguishes a literal (detached) branch from a detached checkout" {
+  git worktree add -q -b '(detached)' "$TEST_WORKTREES_DIR/attached" HEAD
+  git worktree add -q --detach "$TEST_WORKTREES_DIR/loose" HEAD
+  run preview '(detached)' loose -n --delete-branch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Branch deletion requested: (detached) (git branch -D)."* ]]
+  [[ "$output" == *"Branch deletion: none (detached HEAD)."* ]]
+  git show-ref --verify --quiet 'refs/heads/(detached)'
+  [ -d "$TEST_WORKTREES_DIR/attached" ]
+  [ -d "$TEST_WORKTREES_DIR/loose" ]
+}
+
+@test "rm preview requires an exact default ref instead of a revision expression" {
+  git commit --allow-empty -qm second
+  create_test_worktree topic
+  git config gtr.defaultBranch 'main~1'
+  run preview topic --dry-run --delete-branch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"base: unknown"* ]]
+  [[ "$output" != *"refs/heads/main~1: 1"* ]]
 }
 
 @test "rm preview handles detached HEAD without proposing branch deletion" {
