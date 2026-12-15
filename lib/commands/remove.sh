@@ -98,6 +98,40 @@ cmd_remove() {
   return "$had_failure"
 }
 
+# Check both sides of Git's worktree link in the directory we will inspect.
+# A registered path may have been replaced or pointed at a sibling checkout.
+_remove_preview_status() (
+  local worktree_path="$1" branch_name="$2" common expected_common git_dir backlink top head
+  common=$(git rev-parse --git-common-dir) || return 1
+  _canonicalize_path_into expected_common "$common" || return 1
+
+  unset CDPATH
+  cd -P -- "$worktree_path" || return 1
+  [ -f .git ] && [ ! -L .git ] || return 1
+  _gtr_config_check || return 1
+  common=$(git rev-parse --git-common-dir) || return 1
+  git_dir=$(git rev-parse --absolute-git-dir) || return 1
+  [[ "$common" -ef "$expected_common" && "${git_dir%/*}" -ef "$expected_common/worktrees" ]] || return 1
+  backlink=$(cat "$git_dir/gitdir") || return 1
+  case "$backlink" in
+    /*|[A-Za-z]:/*) ;;
+    *) backlink="$git_dir/$backlink" ;;
+  esac
+  [[ "${backlink##*/}" = .git && "${backlink%/*}" -ef . ]] || return 1
+
+  # Keep trailing newlines in the checkout path and reject a redirected root.
+  top=$(git rev-parse --show-toplevel && printf '.') || return 1
+  [[ "${top%$'\n.'}" -ef . ]] || return 1
+  if head=$(git symbolic-ref --quiet HEAD); then
+    [ "$head" = "refs/heads/$branch_name" ] || return 1
+  else
+    [ "$?" -eq 1 ] && [ -z "$branch_name" ] || return 1
+  fi
+
+  # Status can run configured filters. Only inspect a checked configuration.
+  git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=none
+)
+
 # Print advisory status without removing targets or entering hook/trust dispatch.
 # Usage: _remove_preview repo_root worktree_path branch_name delete_branch force
 _remove_preview() {
@@ -118,11 +152,7 @@ _remove_preview() {
       return 1
       ;;
   esac
-  # Avoid refreshing/writing the index. Disable fsmonitor to avoid invoking a
-  # configured external helper while inspecting the worktree. Configured clean/process
-  # filters may still run and write their own state during this status check.
-  if ! status_output=$(git -C "$worktree_path" -c core.fsmonitor=false \
-    status --porcelain=v1 --untracked-files=all --ignore-submodules=none); then
+  if ! status_output=$(_remove_preview_status "$worktree_path" "$branch_name"); then
     log_error "Cannot inspect worktree: $worktree_path"
     return 1
   fi

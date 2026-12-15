@@ -347,9 +347,11 @@ branch deletion, and the `preRemove` and `postRemove` hooks. Hook approvals
 stay unchanged. An invalid target makes the command exit nonzero after it
 reports the remaining valid targets.
 
-The preview disables fsmonitor and optional index writes. Git can still run
-configured clean or process filters, which may write their own state. Other
-Git restrictions and hook failures can prevent actual removal.
+Before reading status, the preview verifies the worktree registration and
+checks the target's Git configuration, including worktree-specific settings.
+It disables fsmonitor and optional index writes. Git can still run configured
+clean or process filters, which may write their own state. Other Git
+restrictions and hook failures can prevent actual removal.
 
 - Modified tracked files block removal without `--force`. A locked worktree
   remains blocked even with GTR's single `--force`.

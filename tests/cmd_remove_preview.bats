@@ -258,6 +258,76 @@ preview() {
   [ -d "$TEST_WT_PATH" ]
 }
 
+@test "rm preview accepts relative worktree links when supported" {
+  local help
+  help=$(git worktree add -h 2>&1 || true)
+  [[ "$help" == *relative-paths* ]] || skip "relative links unavailable"
+  git worktree add -q --relative-paths -b relative "$TEST_WORKTREES_DIR/relative" HEAD
+  run preview relative -n
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Branch: relative"* ]]
+  [ -f "$TEST_WORKTREES_DIR/relative/.git" ]
+}
+
+@test "rm preview preserves trailing newlines in an exact path identity" {
+  git worktree list --porcelain -z >/dev/null 2>&1 || skip "NUL worktree listing unavailable"
+  local path="$TEST_WORKTREES_DIR/loose"$'\n\n' identity
+  git worktree add -q --detach "$TEST_WORKTREES_DIR/loose" HEAD
+  git worktree move "$TEST_WORKTREES_DIR/loose" "$path"
+  identity="path:$(_tsv_escape_field "$path")"
+  run preview "$identity" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Worktree: ${identity#path:}"* ]]
+  [ -f "$path/.git" ]
+}
+
+@test "rm preview rejects a replacement repository but continues to valid targets" {
+  create_test_worktree replaced
+  local replaced="$TEST_WT_PATH"
+  create_test_worktree valid
+  mv "$replaced" "$replaced.saved"
+  git init -q "$replaced"
+  run preview replaced valid -n --force
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Cannot inspect worktree"* ]]
+  [[ "$output" == *"Branch: valid"* ]]
+  [ "$(printf '%s\n' "$output" | grep -c 'Dirty (tracked)')" -eq 1 ]
+  [ -d "$replaced/.git" ]
+  [ -d "$TEST_WT_PATH" ]
+}
+
+@test "rm preview refuses a sibling worktree's copied gitfile" {
+  create_test_worktree first
+  local first="$TEST_WT_PATH"
+  create_test_worktree second
+  cp "$TEST_WT_PATH/.git" "$first/.git"
+  run preview first -n
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Cannot inspect worktree"* ]]
+  [[ "$output" != *"Dirty (tracked)"* ]]
+}
+
+@test "rm preview checks target worktree config and includes even with force" {
+  git config extensions.worktreeConfig true
+  create_test_worktree topic
+  local config_file include="$TEST_REPO/extra.config"
+  config_file=$(git -C "$TEST_WT_PATH" rev-parse --git-path config.worktree)
+  git config -f "$include" status.showUntrackedFiles no
+  git -C "$TEST_WT_PATH" config --worktree include.path "$include"
+  local file
+  for file in "$config_file" "$include"; do
+    chmod 0660 "$file"
+    run preview topic --dry-run --force
+    chmod 0600 "$file"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Unsafe Git configuration"* ]]
+    [[ "$output" != *"Dirty (tracked)"* ]]
+  done
+  run preview topic -n
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Dirty (tracked)"* ]]
+}
+
 @test "rm preview reports untracked files even when Git status hides them" {
   create_test_worktree topic
   git config status.showUntrackedFiles no
