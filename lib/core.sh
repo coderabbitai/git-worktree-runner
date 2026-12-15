@@ -67,6 +67,20 @@ _canonicalize_path_into() {
   printf -v "$1" '%s' "${_canonical_path%$'\n.'}"
 }
 
+# Check whether a .gitignore file has a line that ignores a directory.
+# Matches rel_path literally (no regex), with optional leading and trailing
+# slash and optional trailing "/*".
+# Usage: _gitignore_lists_dir <gitignore_file> <rel_path>
+_gitignore_lists_dir() {
+  local file="$1" rel="$2" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$rel" | "/$rel" | "$rel/" | "/$rel/" | "$rel/*" | "/$rel/*") return 0 ;;
+    esac
+  done <"$file" 2>/dev/null
+  return 1
+}
+
 # Resolve the base directory for worktrees
 # Usage: resolve_base_dir repo_root
 resolve_base_dir() {
@@ -123,7 +137,7 @@ resolve_base_dir() {
     local rel_path="${base_dir#"$canonical_repo_root"/}"
     # Check if .gitignore exists and whether it includes the worktree directory
     if [ -f "$canonical_repo_root/.gitignore" ]; then
-      if ! grep -qE "^/?${rel_path}/?\$|^/?${rel_path}/\*?\$" "$canonical_repo_root/.gitignore" 2>/dev/null; then
+      if ! _gitignore_lists_dir "$canonical_repo_root/.gitignore" "$rel_path"; then
         log_warn "Worktrees are inside repository at: $rel_path"
         log_warn "Consider adding '/$rel_path/' to .gitignore to avoid committing worktrees"
       fi
