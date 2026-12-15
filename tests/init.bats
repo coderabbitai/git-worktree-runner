@@ -100,6 +100,7 @@ run_generated_bash_cd_completion() (
   [ ! -e completion-backtick-marker ]
 )
 
+# Run generated Bash/Zsh postCd hooks and report their execution order.
 run_generated_post_cd_hooks() {
   local shell_name="$1"
 
@@ -125,7 +126,7 @@ trap cleanup EXIT
 git -C "$repo" init --quiet
 git -C "$repo" config user.name "Test User"
 git -C "$repo" config user.email "test@example.com"
-git -C "$repo" commit --allow-empty -m "init" --quiet
+git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
 
 git -C "$repo" config --add gtr.hook.postCd 'echo first >> "$REPO_ROOT/order"'
 git -C "$repo" config --add gtr.hook.postCd 'cat'
@@ -140,8 +141,10 @@ printf '\n'
 SCRIPT
 }
 
+# Exercise generated Fish hooks against a trusted or untrusted shared config.
 run_generated_fish_gtrconfig_post_cd_hooks() {
   local trust_state="$1"
+  local shasum_state="${2:-normal}"
   local root repo wt xdg init_file
 
   root=$(cd -P "$(mktemp -d)" && pwd)
@@ -153,7 +156,7 @@ run_generated_fish_gtrconfig_post_cd_hooks() {
   git init --quiet "$repo"
   git -C "$repo" config user.name "Test User"
   git -C "$repo" config user.email "test@example.com"
-  git -C "$repo" commit --allow-empty -m "init" --quiet
+  git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
   git -C "$repo" worktree add --quiet "$wt" -b feature
 
   cat > "$repo/.gtrconfig" <<'CFG'
@@ -164,8 +167,6 @@ run_generated_fish_gtrconfig_post_cd_hooks() {
   ai = codex
 CFG
 
-  cmd_init fish > "$init_file"
-
   if [ "$trust_state" = "trusted" ]; then
     (
       export XDG_CONFIG_HOME="$xdg"
@@ -175,6 +176,10 @@ CFG
     )
   fi
 
+  if [ "$shasum_state" != normal ]; then
+    use_hash_fixture "$root/bin" "$shasum_state" || return 1
+  fi
+  XDG_CACHE_HOME="$root/cache" cmd_init fish > "$init_file" || return 1
   XDG_CONFIG_HOME="$xdg" fish -c '
     source "$argv[1]"
     set -l wt "$argv[2]"
@@ -223,6 +228,8 @@ run_generated_replacement_repo_hooks() (
   export XDG_CONFIG_HOME="$fixture/config"
   mkdir -p "$REPO_FIXTURE"
   git -C "$REPO_FIXTURE" init --quiet
+  git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
+    -c commit.gpgsign=false commit --allow-empty --quiet -m initial
   git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'sh "$REPO_ROOT/bootstrap.sh"'
   printf 'echo original > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
   source "$PROJECT_ROOT/lib/hooks.sh"
@@ -283,6 +290,7 @@ mark_pr207_commands_trusted() {
   printf '%s/.gtrconfig\n' "$repo_root" > "$XDG_CONFIG_HOME/gtr/trusted/$key"
 }
 
+# Verify that generated shell helpers reject v2 trust and honor fresh approval.
 run_generated_v2_trust_upgrade() (
   set -e
   local shell_name="$1" fixture
@@ -292,7 +300,7 @@ run_generated_v2_trust_upgrade() (
   export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
   git init --quiet "$REPO_FIXTURE"
   git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
-    commit --allow-empty --quiet -m init
+    -c commit.gpgsign=false commit --allow-empty --quiet -m init
   git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'sh "$REPO_ROOT/bootstrap.sh"'
   printf 'echo original > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
   mark_pr207_commands_trusted "$REPO_FIXTURE/.gtrconfig"
@@ -315,20 +323,20 @@ run_generated_v2_trust_upgrade() (
   [ ! -f "$REPO_FIXTURE/hook-result" ]
 )
 
-@test "fresh bash helpers reject v2 approval and accept explicit v3 approval" {
+@test "fresh bash helpers reject v2 approval and accept current approval" {
   run run_generated_v2_trust_upgrade bash
   [ "$status" -eq 0 ]
   [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
 }
 
-@test "fresh zsh helpers reject v2 approval and accept explicit v3 approval" {
+@test "fresh zsh helpers reject v2 approval and accept current approval" {
   require_runtime_shell zsh
   run run_generated_v2_trust_upgrade zsh
   [ "$status" -eq 0 ]
   [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
 }
 
-@test "fresh fish helpers reject v2 approval and accept explicit v3 approval" {
+@test "fresh fish helpers reject v2 approval and accept current approval" {
   require_runtime_shell fish
   run run_generated_v2_trust_upgrade fish
   [ "$status" -eq 0 ]
@@ -545,6 +553,87 @@ run_generated_v2_trust_upgrade() (
   [[ "$output" == *"git gtr list --porcelain"* ]]
 }
 
+@test "generated shell hash helpers ignore checksum programs in absolute PATH entries" {
+  local root="$BATS_TEST_TMPDIR" shell_name tool expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  mkdir "$root/tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$HASH_LOG"\nexit 1\n' > "$root/tools/$tool"
+    chmod +x "$root/tools/$tool"
+  done
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$root/init"
+    run env PATH="$root/tools:$PATH" HASH_LOG="$root/called" INIT_FILE="$root/init" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; printf "definitions\n" | gtr_sha256'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ]
+    [ ! -e "$root/called" ]
+  done
+}
+
+@test "Fish hash helper can use Bash installed outside the system hash directories" {
+  require_runtime_shell fish
+  local root="$BATS_TEST_TMPDIR" expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  cmd_init fish > "$root/init"
+  mkdir "$root/tools"
+  cat > "$root/tools/bash" <<'SH'
+#!/bin/sh
+echo used > "$BASH_LOG"
+exec "$REAL_BASH" "$@"
+SH
+  chmod +x "$root/tools/bash"
+  run env PATH="$root/tools:$PATH" REAL_BASH="$(type -P bash)" BASH_LOG="$root/bash.log" \
+    fish -c 'source "$argv[1]"; printf "definitions\n" | gtr_sha256' -- "$root/init"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+  [ -f "$root/bash.log" ]
+}
+
+check_generated_hash_fallback() {
+  local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg
+  require_runtime_shell "$shell_name"
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+  repo="$root/repo"
+  xdg="$root/xdg"
+
+  git init --quiet "$repo"
+  git -C "$repo" config user.name "Test User"
+  git -C "$repo" config user.email "test@example.com"
+  git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
+  cat > "$repo/.gtrconfig" <<'CFG'
+[hooks]
+  postCd = echo hi
+CFG
+
+  (
+    export XDG_CONFIG_HOME="$xdg"
+    # shellcheck disable=SC1091
+    . "$PROJECT_ROOT/lib/hooks.sh"
+    _hooks_mark_trusted "$repo/.gtrconfig"
+  )
+
+  local state
+  for state in missing broken; do
+    use_hash_fixture "$root/$state" "$state"
+    XDG_CACHE_HOME="$root/cache-$state" cmd_init "$shell_name" > "$root/init"
+    run "$shell_name" -c '
+      compdef() { :; }
+      source "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"
+    ' _ "$root/init" "$repo/.gtrconfig" "$xdg/gtr/trusted"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "generated bash wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback bash
+}
+
+@test "generated zsh wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback zsh
+}
+
 @test "zsh output validates trust marker contents" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
@@ -627,6 +716,20 @@ run_generated_v2_trust_upgrade() (
   hook_pwd_line=$(printf '%s\n' "$output" | sed -n 's/^HOOK_PWD=//p')
   [ "$pwd_line" = "$wt_line" ]
   [ "$hook_pwd_line" = "$wt_line" ]
+}
+
+@test "fish generated postCd trusts gtrconfig hooks with missing or broken shasum" {
+  require_runtime_shell fish
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+
+  local state
+  for state in missing broken; do
+    run run_generated_fish_gtrconfig_post_cd_hooks trusted "$state"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"RC=0"* ]]
+    [[ "$output" == *"HOOK_ORDER=second"* ]]
+    [[ "$output" == *"STDERR="* ]]
+  done
 }
 
 # ── new/pr --cd wrapper support ─────────────────────────────────────────────
@@ -1164,14 +1267,14 @@ run_generated_v2_trust_upgrade() (
   mkdir -p "$XDG_CACHE_HOME/gtr"
   for shell_name in bash zsh fish; do
     for func_name in gtr gwtr; do
-      for schema in 14 13 12 11 10 9 8 7 6; do
+      for schema in 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
         cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
         printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
           "$schema" "$func_name" "$shell_name" > "$cache_file"
         run cmd_init "$shell_name" --as "$func_name"
         [ "$status" -eq 0 ]
         [[ "$output" != *old-cache* ]]
-        [[ "$(head -1 "$cache_file")" == *"init=15"* ]]
+        [[ "$(head -1 "$cache_file")" == *"init=20"* ]]
       done
     done
   done
@@ -1200,15 +1303,15 @@ run_documented_init_upgrade() (
     if [ "$shell_name" = zsh ]; then
       snippet='compdef() { :; }'$'\n'"$snippet"
     fi
-    for schema in 6 7 8 9 10 11 12 13 14 15; do
+    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
       version="$cli_version"
-      [ "$schema" != 15 ] || version=old-version
+      [ "$schema" != 20 ] || version=old-version
       printf '# gtr-cache: version=%s init=%s func=gtr shell=%s\n' \
         "$version" "$schema" "$shell_name" > "$cache_file"
       printf '%s\n' 'echo stale > "$STALE_CACHE_MARKER"' >> "$cache_file"
       "$shell_name" -c "$snippet"
       [ ! -f "$STALE_CACHE_MARKER" ]
-      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=15 "* ]]
+      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=20 "* ]]
     done
   done
 )
@@ -1257,6 +1360,8 @@ run_generated_snapshot_replacement_hooks() (
   REAL_GIT=$(command -v git)
   mkdir -p "$REPO_FIXTURE" "$fixture/bin"
   git -C "$REPO_FIXTURE" init --quiet
+  git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
+    -c commit.gpgsign=false commit --allow-empty --quiet -m initial
   git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'echo approved > "$REPO_ROOT/result"'
   source "$PROJECT_ROOT/lib/hooks.sh"
   _hooks_mark_trusted "$REPO_FIXTURE/.gtrconfig"

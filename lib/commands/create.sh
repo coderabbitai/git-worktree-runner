@@ -57,9 +57,11 @@ _post_create_next_steps() {
 
   echo ""
   echo "Next steps:"
-  echo "  git gtr editor $next_steps_id  # Open in editor"
-  echo "  git gtr ai $next_steps_id      # Start AI tool"
-  echo "  cd \"\$(git gtr go $next_steps_id)\"  # Navigate to worktree"
+  # Quote the resolved identifier wherever the user will paste it as shell input.
+  printf '  git gtr editor %q  # Open in editor\n' "$next_steps_id"
+  printf '  git gtr ai %q      # Start AI tool\n' "$next_steps_id"
+  # shellcheck disable=SC2016  # Print command substitution for the user's shell.
+  printf '  cd "$(git gtr go %q)"  # Navigate to worktree\n' "$next_steps_id"
 }
 
 # Determine the base ref for worktree creation
@@ -208,7 +210,8 @@ _cmd_create_impl() {
   local sparse_source="" no_checkout=0
   if [ "$sparse_inherit" -eq 1 ]; then
     if [ "$native_sparse_supported" -eq 1 ]; then
-      sparse_source=$(_resolve_sparse_source "$from_ref")
+      sparse_source=$(_resolve_sparse_source "$from_ref" && printf '.') || return 1
+      sparse_source="${sparse_source%.}"
     elif [ "$sparse_flag" -eq 1 ]; then
       log_warn "Sparse-checkout inheritance requires Git 2.36+ — creating a full checkout"
     fi
@@ -268,9 +271,9 @@ _cmd_create_impl() {
   fi
 
   # Run post-create hooks (unless --no-hooks)
-  local hook_status="disabled"
+  # run_hooks sets this local from the records it actually dispatched.
+  local _gtr_hook_status="disabled"
   if [ "$skip_hooks" -eq 0 ]; then
-    hook_status=$(_hooks_phase_status postCreate)
     if ! run_hooks_in postCreate "$worktree_path" \
       REPO_ROOT="$repo_root" \
       WORKTREE_PATH="$worktree_path" \
@@ -283,7 +286,7 @@ _cmd_create_impl() {
   log_info "Worktree created: $worktree_path"
 
   if [ "$porcelain" -eq 1 ]; then
-    _create_print_porcelain "$worktree_path" "$branch_name" "$hook_status" >&3
+    _create_print_porcelain "$worktree_path" "$branch_name" "$_gtr_hook_status" >&3
     return 0
   fi
 

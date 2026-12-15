@@ -82,6 +82,25 @@ assert_cache_bypassed() {
   [ "$output" = "$expected" ]
 }
 
+@test "init uses the stamp and body of the same cache during atomic replacement" {
+  local cache="$XDG_CACHE_HOME/gtr/init-gtr.bash" expected
+  expected=$(cmd_init bash)
+  printf '%s\n%s\n' '# gtr-cache: version=old' 'wrong-version' > "$cache.next"
+  # Simulate a simultaneous downgrade immediately after the first read.
+  head() {
+    command head "$@" || return 1
+    if [ "${2:-}" = "$cache" ]; then mv "$cache.next" "$cache"; fi
+  }
+  cat() {
+    command cat "$@" || return 1
+    if [ "${1:-}" = "$cache" ]; then mv "$cache.next" "$cache"; fi
+  }
+  run cmd_init bash
+  [ "$status" -eq 0 ]
+  [ ! -e "$cache.next" ]
+  [ "$output" = "$expected" ]
+}
+
 @test "safe legacy cache modes remain supported" {
   cmd_init bash >/dev/null
   chmod 755 "$XDG_CACHE_HOME" "$XDG_CACHE_HOME/gtr"

@@ -6,9 +6,9 @@
 # Callers should copy into locals immediately after calling the resolver.
 #
 # resolve_repo_context() -> _ctx_repo_root  _ctx_base_dir  _ctx_prefix
-# resolve_worktree()     -> _ctx_is_main    _ctx_worktree_path  _ctx_branch
+# resolve_worktree()     -> _ctx_is_main    _ctx_worktree_path  _ctx_branch  _ctx_detached
 declare _ctx_repo_root _ctx_base_dir _ctx_prefix
-declare _ctx_is_main _ctx_worktree_path _ctx_branch
+declare _ctx_is_main _ctx_worktree_path _ctx_branch _ctx_detached
 
 # Discover the root of the main git repository
 # Works correctly from both the main repo and from inside worktrees.
@@ -58,6 +58,15 @@ canonicalize_path() {
   ( unset CDPATH && cd -P -- "$path" 2>/dev/null && pwd -P )
 }
 
+# Assign a canonical path without stripping trailing newline bytes. Remove only
+# pwd's final delimiter and the sentinel, and propagate canonicalization errors.
+# Usage: _canonicalize_path_into variable path
+_canonicalize_path_into() {
+  local _canonical_path
+  _canonical_path=$(canonicalize_path "$2" && printf '.') || return $?
+  printf -v "$1" '%s' "${_canonical_path%$'\n.'}"
+}
+
 # Resolve the base directory for worktrees
 # Usage: resolve_base_dir repo_root
 resolve_base_dir() {
@@ -93,7 +102,7 @@ resolve_base_dir() {
   # Canonicalize base_dir if it exists
   if [ -d "$base_dir" ]; then
     local canonical_base
-    canonical_base=$(canonicalize_path "$base_dir")
+    _canonicalize_path_into canonical_base "$base_dir"
     if [ -n "$canonical_base" ]; then
       base_dir="$canonical_base"
     fi
@@ -102,7 +111,7 @@ resolve_base_dir() {
 
   # Canonicalize repo_root before comparison
   local canonical_repo_root
-  canonical_repo_root=$(canonicalize_path "$repo_root")
+  _canonicalize_path_into canonical_repo_root "$repo_root"
   # Warn if canonicalization fails (indicates repository issue)
   if [ -z "$canonical_repo_root" ]; then
     log_warn "Unable to canonicalize repository path: $repo_root"
@@ -182,7 +191,7 @@ get_current_branch() {
   fi
 }
 
-# Get the current branch of a worktree (with detached HEAD normalization)
+# Get the current branch label for display only (never use as branch identity).
 # Usage: current_branch worktree_path
 current_branch() {
   local worktree_path="$1"
@@ -227,11 +236,12 @@ _emit_worktree_record() {
   [ -z "$wt_path" ] && return 0
 
   local is_main=0 branch="$wt_branch" status wt_path_canonical
-  wt_path_canonical=$(canonicalize_path "$wt_path" || printf "%s" "$wt_path")
+  _canonicalize_path_into wt_path_canonical "$wt_path" || wt_path_canonical="$wt_path"
   if [ "$wt_path" = "$repo_root" ] || [ "$wt_path_canonical" = "$repo_root" ]; then
     is_main=1
   fi
-  [ -z "$branch" ] && branch="(detached)"
+  # An empty branch means no attached branch, even when status is locked or
+  # prunable. Display labels such as '(detached)' are valid Git branch names.
   status=$(_worktree_record_status "$wt_detached" "$wt_locked" "$wt_prunable")
 
   printf "is_main %s\n" "$is_main"
@@ -289,11 +299,12 @@ _parse_worktree_records() {
 
 # List registered git worktrees for a repository.
 # Usage: list_worktree_records repo_root
-# Output: blank-line-delimited records with is_main/path/branch/status fields
+# Output: blank-line-delimited records with is_main/path/branch/status fields.
+# The branch field is empty for detached worktrees; status may also be locked.
 list_worktree_records() {
   local repo_root="$1"
   local repo_root_canonical
-  repo_root_canonical=$(canonicalize_path "$repo_root" || printf "%s" "$repo_root")
+  _canonicalize_path_into repo_root_canonical "$repo_root" || repo_root_canonical="$repo_root"
 
   if git -C "$repo_root" worktree list --porcelain -z >/dev/null 2>&1; then
     _parse_worktree_records "$repo_root_canonical" "" < <(git -C "$repo_root" worktree list --porcelain -z 2>/dev/null)
@@ -332,7 +343,7 @@ list_worktree_records() {
 worktree_status() {
   local target_path="$1"
   local target_path_canonical
-  target_path_canonical=$(canonicalize_path "$target_path" || printf "%s" "$target_path")
+  _canonicalize_path_into target_path_canonical "$target_path" || target_path_canonical="$target_path"
 
   local status="ok"
   local found=0
@@ -344,7 +355,7 @@ worktree_status() {
     case "$line" in
       "")
         [ -z "$path" ] && continue
-        path_canonical=$(canonicalize_path "$path" || printf "%s" "$path")
+        _canonicalize_path_into path_canonical "$path" || path_canonical="$path"
         if [ "$path" = "$target_path" ] || [ "$path_canonical" = "$target_path_canonical" ]; then
           found=1
           status="$record_status"
@@ -359,7 +370,8 @@ worktree_status() {
         is_main="${line#is_main }"
         ;;
       "path "*)
-        path=$(_tsv_unescape_field "${line#path }")
+        path=$(_tsv_unescape_field "${line#path }" && printf '.') || return 1
+        path="${path%.}"
         ;;
       "branch "*)
         branch=$(_tsv_unescape_field "${line#branch }")
@@ -373,7 +385,7 @@ $(list_worktree_records "$repo_root")
 EOF
 
   if [ "$found" -eq 0 ] && [ -n "$path" ]; then
-    path_canonical=$(canonicalize_path "$path" || printf "%s" "$path")
+    _canonicalize_path_into path_canonical "$path" || path_canonical="$path"
     if [ "$path" = "$target_path" ] || [ "$path_canonical" = "$target_path_canonical" ]; then
       found=1
       status="$record_status"
@@ -447,7 +459,7 @@ _resolve_path_target() {
     case "$line" in
       "")
         if [ -n "$path" ] && [ "path:$path" = "$identifier" ]; then
-          decoded_path=$(_tsv_unescape_field "$path"; printf '.')
+          decoded_path=$(_tsv_unescape_field "$path" && printf '.') || return 1
           decoded_path="${decoded_path%.}"
           [ -d "$decoded_path" ] || break
           printf '%s\t%s\t%s\n' "$is_main" "$path" "$branch"
@@ -470,6 +482,7 @@ EOF
 # Resolve a registered path identity, branch, literal folder alias, or main ID '1'.
 # Usage: resolve_target identifier repo_root base_dir prefix
 # Returns: tab-separated "is_main\tpath\tbranch" with escaped fields on success (is_main: 1 for main repo, 0 for worktrees)
+# An empty final field represents detached HEAD, never a display label.
 # Exit code: 0 on success, 1 if not found
 resolve_target() {
   local identifier="$1"
@@ -499,13 +512,15 @@ resolve_target() {
   # Special case: ID 1 is always the repo root
   if [ "$identifier" = "1" ]; then
     branch=$(get_current_branch "$repo_root") || return 1
+    # Older Git's rev-parse fallback reports HEAD instead of an empty branch.
+    [ "$branch" = "HEAD" ] && branch=""
     _print_resolved_target "1" "$repo_root" "$branch"
     return 0
   fi
 
   # A sanitized name is only a preference among exact branch matches, never
   # evidence of branch identity or worktree membership.
-  base_dir=$(canonicalize_path "$base_dir" || printf "%s" "$base_dir")
+  _canonicalize_path_into base_dir "$base_dir" || true
   sanitized_name=$(sanitize_branch_name "$identifier")
   preferred_path="$base_dir/${prefix}${sanitized_name}"
 
@@ -546,7 +561,8 @@ resolve_target() {
         is_main="${line#is_main }"
         ;;
       "path "*)
-        wt_path=$(_tsv_unescape_field "${line#path }")
+        wt_path=$(_tsv_unescape_field "${line#path }" && printf '.') || return 1
+        wt_path="${wt_path%.}"
         ;;
       "branch "*)
         wt_branch=$(_tsv_unescape_field "${line#branch }")
@@ -571,21 +587,25 @@ EOF
 }
 
 # Unpack TSV output from resolve_target into globals.
-# Sets: _ctx_is_main, _ctx_worktree_path, _ctx_branch
+# Sets: _ctx_is_main, _ctx_worktree_path, _ctx_branch, _ctx_detached (0 or 1)
 # Usage: unpack_target "$target_string"
 unpack_target() {
   local escaped_path escaped_branch
   local IFS=$'\t'
   read -r _ctx_is_main escaped_path escaped_branch <<< "$1"
   # Preserve trailing newlines in a registered path through command substitution.
-  _ctx_worktree_path=$(_tsv_unescape_field "$escaped_path"; printf '.')
+  _ctx_worktree_path=$(_tsv_unescape_field "$escaped_path" && printf '.') || return 1
   _ctx_worktree_path="${_ctx_worktree_path%.}"
   _ctx_branch=$(_tsv_unescape_field "$escaped_branch")
+  _ctx_detached=0
+  if [ -z "$_ctx_branch" ]; then
+    _ctx_detached=1
+  fi
 }
 
 # Resolve an identifier to a worktree and set _ctx_* variables in one step
 # Usage: resolve_worktree <identifier> <repo_root> <base_dir> <prefix>
-# Sets: _ctx_is_main, _ctx_worktree_path, _ctx_branch
+# Sets: _ctx_is_main, _ctx_worktree_path, _ctx_branch, _ctx_detached
 resolve_worktree() {
   local target
   # Guard the subshell too: a handled miss must not fire Bash 3.2's ERR trap.
@@ -596,7 +616,7 @@ resolve_worktree() {
 # Try to create a worktree, handling the common log/add/report pattern.
 # Usage: _try_worktree_add <path> <step_msg> <ok_msg> <add_source> [git_worktree_add_args...]
 # Prints worktree path on success; returns 1 on failure (caller handles error).
-# Note: step_msg may be empty to skip the log_step call.
+# Either message may be empty to defer progress or success reporting to the caller.
 _try_worktree_add() {
   local wt_path="$1" step_msg="$2" ok_msg="$3" add_source="$4"
   shift 4
@@ -608,16 +628,23 @@ _try_worktree_add() {
   else
     git worktree add "$wt_path" "$@" >&2 || return 1
   fi
-  log_info "$ok_msg"
+  [ -n "$ok_msg" ] && log_info "$ok_msg"
   printf "%s" "$wt_path"
   return 0
 }
 
-# Build and validate folder name from branch/custom/override.
+# Validate the branch operand and build the folder name.
 # Prints sanitized folder name on success; returns 1 on validation failure.
 # Usage: _resolve_folder_name <branch_name> [custom_name] [folder_override]
 _resolve_folder_name() {
   local branch_name="$1" custom_name="${2:-}" folder_override="${3:-}"
+
+  # Interactive input and provider branch names bypass the CLI flag parser.
+  if [[ "$branch_name" == -* ]]; then
+    log_error "Branch name cannot start with a dash"
+    return 1
+  fi
+
   local sanitized_name
 
   if [ -n "$folder_override" ]; then
@@ -717,8 +744,11 @@ _worktree_path_for_ref() {
   local ref="$1" repo_root current_path records resolved_ref branch_candidate
   [ -n "$ref" ] || return 0
   repo_root=$(_resolve_main_repo_root) || return 0
-  current_path=$(git rev-parse --show-toplevel 2>/dev/null || true)
-  [ -n "$current_path" ] && current_path=$(canonicalize_path "$current_path" || printf "%s" "$current_path")
+  current_path=$(git rev-parse --show-toplevel 2>/dev/null && printf '.') || current_path=""
+  current_path="${current_path%$'\n.'}"
+  if [ -n "$current_path" ]; then
+    _canonicalize_path_into current_path "$current_path" || true
+  fi
 
   # Let Git apply its own revision precedence and namespace shorthand rules.
   # Tags and other non-branch refs deliberately have no owning worktree.
@@ -760,7 +790,10 @@ _worktree_path_for_ref() {
         path=""
         branch=""
         ;;
-      "path "*) path=$(_tsv_unescape_field "${line#path }") ;;
+      "path "*)
+        path=$(_tsv_unescape_field "${line#path }" && printf '.') || return 1
+        path="${path%.}"
+        ;;
       "branch "*) branch=$(_tsv_unescape_field "${line#branch }") ;;
     esac
   done <<EOF
@@ -815,8 +848,8 @@ _resolve_sparse_source() {
   local src status current
 
   # Prefer the worktree holding from_ref, but only if it is sparse-enabled.
-  if src=$(_worktree_path_for_ref "$from_ref"); then
-    :
+  if src=$(_worktree_path_for_ref "$from_ref" && printf '.'); then
+    src="${src%.}"
   else
     status=$?
     [ "$status" -eq 2 ] && return 0
@@ -831,7 +864,8 @@ _resolve_sparse_source() {
   fi
 
   # Otherwise fall back to the current/top-level worktree if it is sparse.
-  current=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  current=$(git rev-parse --show-toplevel 2>/dev/null && printf '.') || current=""
+  current="${current%$'\n.'}"
   if [ -n "$current" ] && _worktree_is_sparse "$current"; then
     printf "%s" "$current"
     return 0
@@ -941,18 +975,47 @@ create_worktree() {
 
   case "$track_mode" in
     remote)
-      if [ "$_wt_remote_exists" -eq 1 ]; then
+      if [ "$_wt_remote_exists" -eq 0 ]; then
+        log_error "Remote branch $remote/$branch_name does not exist"
+        return 1
+      fi
+
+      local remote_ref="refs/remotes/$remote/$branch_name" local_tip remote_tip
+      if [ "$_wt_local_exists" -eq 1 ]; then
+        # Explicit remote mode must not silently reuse ahead, behind, or diverged
+        # local work. Only identical tips can be reused without moving the branch.
+        local_tip=$(git rev-parse --verify "refs/heads/$branch_name^{commit}") || return 1
+        remote_tip=$(git rev-parse --verify "$remote_ref^{commit}") || return 1
+        if [ "$local_tip" != "$remote_tip" ]; then
+          log_error "Local branch $branch_name differs from $remote/$branch_name; use --track local to keep its tip or reconcile the branches first"
+          return 1
+        fi
+        # Do not change shared branch configuration if Git refuses the checkout.
+        # Defer success output until both checkout and tracking setup succeed.
+        if _try_worktree_add "$worktree_path" "" "" "$add_source" \
+            "${force_args[@]}" "$branch_name" >/dev/null; then
+          if ! git branch --set-upstream-to="$remote_ref" -- "$branch_name" >&2; then
+            log_error "Could not set upstream for $branch_name to $remote/$branch_name"
+            # Never force removal: a checkout hook or another process may have
+            # added work that must survive this cleanup attempt.
+            if ! git worktree remove "$worktree_path" >&2; then
+              log_error "Could not remove worktree at $worktree_path after upstream setup failed"
+            fi
+            return 1
+          fi
+          log_info "Worktree created tracking $remote/$branch_name"
+          printf "%s" "$worktree_path"
+          return 0
+        fi
+      else
+        # Explicit tracking must also work when branch.autoSetupMerge is false.
         _try_worktree_add "$worktree_path" \
           "Creating worktree from remote branch $remote/$branch_name" \
           "Worktree created tracking $remote/$branch_name" \
           "$add_source" \
-          "${force_args[@]}" -b "$branch_name" "$remote/$branch_name" && return 0
-        _try_worktree_add "$worktree_path" "" \
-          "Worktree created tracking $remote/$branch_name" \
-          "$add_source" \
-          "${force_args[@]}" "$branch_name" && return 0
+          "${force_args[@]}" --track -b "$branch_name" "$remote_ref" && return 0
       fi
-      log_error "Remote branch $remote/$branch_name does not exist"
+      log_error "Failed to create worktree tracking $remote/$branch_name"
       return 1
       ;;
 
@@ -1064,7 +1127,7 @@ list_worktree_branches() {
   while IFS= read -r line; do
     case "$line" in
       "")
-        if [ "$is_main" != "1" ] && [ -n "$branch" ] && [ "$branch" != "(detached)" ]; then
+        if [ "$is_main" != "1" ] && [ -n "$branch" ]; then
           printf "%s\n" "$branch"
         fi
         is_main=""
@@ -1075,7 +1138,8 @@ list_worktree_branches() {
         is_main="${line#is_main }"
         ;;
       "path "*)
-        path=$(_tsv_unescape_field "${line#path }")
+        path=$(_tsv_unescape_field "${line#path }" && printf '.') || return 1
+        path="${path%.}"
         ;;
       "branch "*)
         branch=$(_tsv_unescape_field "${line#branch }")
@@ -1085,7 +1149,7 @@ list_worktree_branches() {
 $records
 EOF
 
-  if [ "$is_main" != "1" ] && [ -n "$branch" ] && [ "$branch" != "(detached)" ]; then
+  if [ "$is_main" != "1" ] && [ -n "$branch" ]; then
     printf "%s\n" "$branch"
   fi
 }

@@ -24,6 +24,8 @@ Options:
   --remote <name>     Remote used for default base refs (default: gtr.defaultRemote)
   --track <mode>      Branch tracking mode: auto|remote|local|none (default: auto)
                       auto: tries remote first, then local, then creates new
+                      remote: requires the remote tip and sets its upstream;
+                              existing local branches must have the same tip
   --no-copy           Skip file copying (gtr.copy.include patterns)
   --no-fetch          Skip git fetch before creating
   --no-hooks          Skip post-create hooks
@@ -373,6 +375,10 @@ Removes empty worktree directories and optionally removes worktrees whose
 PRs/MRs have been merged or closed. Auto-detects GitHub (gh) or GitLab
 (glab) from the remote URL.
 
+PR/MR cleanup keeps local branches and their metadata, even with --force,
+to protect concurrent checkouts. Review and delete retained branches
+separately after coordinating other Git operations.
+
 Also detects registry entries that are locked but whose directories no
 longer exist (git worktree prune skips locked entries) and offers to
 unlock and prune them. Confirmed automatically with --force or --yes.
@@ -441,7 +447,7 @@ New cache directories and files are private. Ownership and write permissions
 are checked through the parent path; unsafe or unavailable caches are bypassed.
 Replace older setup snippets that source a cache directly or check a hard-coded
 'init=' value, then restart your shell or run the matching setup command below.
-Upgrades to the v3 trust format require reviewing commands with 'git gtr trust'.
+Upgrades to the v4 trust format require reviewing commands with 'git gtr trust'.
 
 Supported shells: bash, zsh, fish
 
@@ -493,17 +499,20 @@ used until explicitly trusted.
 
 This prevents malicious contributors from injecting arbitrary shell
 commands via shared .gtrconfig files. Trust is stored per repository
-path, common Git directory filesystem identity, and executable command
-definitions in ~/.config/gtr/trusted/. Replacing a repository at the same
-path or changing those commands requires new approval. Older path-only
-approvals require renewal.
+path, Git and object database directory identities, executable command
+definitions, and approved commit history in ~/.config/gtr/trusted/.
+Replacing either directory, switching to unrelated history, or changing
+those commands requires new approval. Older approvals require renewal.
+Normal commits and related branches retain approval. Create an initial
+commit before approving commands; missing history is not fetched.
 
 Approval includes scripts and programs invoked by these commands. Their
 contents are not hashed or pinned; review delegated code and trust its
 contributors before approving.
 
-Trust requires a known filesystem birth time for the Git directory.
-Without it, .gtrconfig executable commands remain untrusted.
+Trust requires known filesystem birth times for both the common Git
+directory and the object database directory. If either is unavailable,
+.gtrconfig executable commands remain untrusted.
 
 Hooks and defaults from your local git config (.git/config, ~/.gitconfig)
 are always trusted since you control those files directly.
@@ -694,6 +703,7 @@ SETUP & MAINTENANCE:
 
   clean [options]
          Remove stale/prunable worktrees and empty directories
+         PR/MR cleanup retains branches and metadata, even with --force
          --merged: also remove worktrees with merged PRs/MRs
          --closed: also remove worktrees with closed PRs/MRs
          --to <ref>: limit PR cleanup to PRs/MRs targeting <ref>

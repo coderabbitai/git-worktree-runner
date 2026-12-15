@@ -209,6 +209,12 @@ git gtr new agent-task --porcelain                                              
 - `--yes`: Non-interactive mode
 - `--porcelain`: Emit stable `key<TAB>value` records (implies `--yes`; incompatible with `--editor` and `--ai`)
 
+`--track remote` checks out the selected remote branch and sets it as the upstream.
+An existing local branch must have the same tip; its upstream is set to the selected
+remote even if it was missing or different. Ahead, behind, or diverged local branches
+are rejected without moving them, including with `--force`. Use `--track local` to
+check out the existing local tip instead.
+
 On success, `--porcelain` writes exactly three records to stdout: `path`,
 `branch`, and `hook_status`. Progress messages and hook output are written to
 stderr. If a post-create hook fails, the command exits non-zero and emits no
@@ -292,7 +298,7 @@ gtr cd my-feature
 gtr cd 1
 ```
 
-`git gtr init <shell>` reuses cached output only when both the installed version and shell integration schema match. Keep the invocation in your shell configuration so upgrades refresh the helpers automatically. If your existing setup sources a cache file directly or checks a hard-coded `init=` value, replace it with the setup above, then restart your shell or run the matching setup command in the current shell. Upgrades to the v3 trust format require reviewing commands again with `git gtr trust`.
+`git gtr init <shell>` reuses cached output only when both the installed version and shell integration schema match. Keep the invocation in your shell configuration so upgrades refresh the helpers automatically. If your existing setup sources a cache file directly or checks a hard-coded `init=` value, replace it with the setup above, then restart your shell or run the matching setup command in the current shell. Upgrades to the v4 trust format require reviewing commands again with `git gtr trust`.
 
 The cache lives under `${XDG_CACHE_HOME:-$HOME/.cache}/gtr/`. New cache directories and files are private to your user. Each invocation checks ownership and write permissions, including parent directories and any XDG symlink targets. If the location is unsafe or unavailable, `git gtr init` returns fresh shell integration without reading or updating that cache.
 
@@ -428,14 +434,16 @@ git gtr clean --merged --force --yes           # Force-clean and auto-confirm
 
 **Options:**
 
-- `--merged`: Remove worktrees whose branches have merged PRs/MRs (also deletes the branch)
-- `--closed`: Remove worktrees whose branches have closed PRs/MRs (also deletes the branch)
+- `--merged`: Remove worktrees whose branches have merged PRs/MRs (keeps the branch)
+- `--closed`: Remove worktrees whose branches have closed PRs/MRs (keeps the branch)
 - `--to <ref>`: Limit PR/MR cleanup to PRs/MRs targeting the given base ref
 - `--dry-run`, `-n`: Preview changes without removing
 - `--yes`, `-y`: Non-interactive mode (skip confirmation prompts)
 - `--force`, `-f`: Force removal even if worktree has uncommitted changes or untracked files
 
 **Note:** The `--merged`/`--closed` mode auto-detects your hosting provider (GitHub or GitLab) from the `origin` remote URL and requires the corresponding CLI tool (`gh` or `glab`) to be installed and authenticated. For self-hosted instances, set the provider explicitly: `git gtr config set gtr.provider gitlab`.
+
+**Branch retention:** PR/MR cleanup keeps local branches, reflogs, and branch configuration, including with `--force`. Git's [expected-tip ref deletion](https://git-scm.com/docs/git-update-ref) cannot also guard against a concurrent checkout or new worktree reserving the same branch. Checking worktrees first leaves a race; using [`git branch -D`](https://git-scm.com/docs/git-branch) instead loses the expected-tip check. Cleanup therefore removes eligible worktrees and reports each retained branch. Delete retained branches separately after reviewing their tips and coordinating other Git operations. `--force` still only bypasses dirty-worktree checks; provider-tip and active-worktree protections remain in place.
 
 **Note:** `clean` also detects registry entries that are locked but whose directories no longer exist (for example, a crashed agent session that deleted its worktree directory). `git worktree prune` skips locked entries by design, so these linger and keep their branches checked out. `clean` offers to unlock and prune them; `--force` or `--yes` confirms automatically.
 
@@ -447,7 +455,9 @@ Review and approve executable commands defined in the repository's `.gtrconfig` 
 git gtr trust                              # Review and approve .gtrconfig commands
 ```
 
-Trust is bound to the repository path, the filesystem identity of its common Git directory, and executable command definitions. Replacing or recloning a repository at the same path, or changing hooks or editor/AI defaults, requires approval again. Older path-only approvals also require renewal.
+Trust is bound to the repository path, the filesystem identities of its common Git directory and object database, executable command definitions, and shared history with an approved commit. Replacing either directory, introducing unrelated history, or changing hooks or editor/AI defaults requires approval again. Normal commits, garbage collection, and related branches retain approval. Older approvals also require renewal. See the [configuration guide](docs/configuration.md) for the full boundary.
+
+GTR verifies approvals with `shasum -a 256`, falling back to `sha256sum`. It looks for these tools only in `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` so a checkout on `PATH` cannot supply the verifier. If neither tool works there, shared commands remain untrusted.
 
 Hooks and defaults from Git configuration do not require `.gtrconfig` approval,
 but GTR first checks configuration ownership and write permissions. It refuses
@@ -462,7 +472,7 @@ Trust markers must be regular files. Both the markers and their directory must b
 
 New trust directories are created with mode `0700` and markers with mode `0600`, regardless of your umask. Unsafe existing storage is rejected without changing its permissions. For an existing trust directory you own and have verified is not a symlink, `chmod 700 "${XDG_CONFIG_HOME:-$HOME/.config}/gtr/trusted"` repairs only that directory's permissions, not its markers or parent directories. Secure writable parent directories as well. If the store contains non-regular markers (such as directories or FIFOs), or other users could have modified it, move it aside before reviewing commands again with `git gtr trust` to create fresh approvals; changing permissions alone does not validate the old markers.
 
-Trust requires a known filesystem birth time for the Git directory. If `stat` cannot provide it, `.gtrconfig` executable commands remain untrusted.
+Trust requires known filesystem birth times for both the common Git directory and the object database directory. If `stat` cannot provide either one, `.gtrconfig` executable commands remain untrusted.
 
 ### Other Commands
 

@@ -4,6 +4,8 @@
 # Hook dispatch can enter a different linked worktree after CLI startup.
 # shellcheck source=lib/config_safety.sh
 . "${BASH_SOURCE[0]%/*}/config_safety.sh"
+# shellcheck source=lib/trust_history.sh
+. "${BASH_SOURCE[0]%/*}/trust_history.sh"
 
 # ── Hook trust model ────────────────────────────────────────────────────
 # Hooks and executable defaults from .gtrconfig files (committed to
@@ -12,8 +14,9 @@
 # files.
 #
 # Trust state is stored in ~/.config/gtr/trusted/<key>
-# where <key> binds the canonical repo root, Git directory identity and trusted
-# content hash. Replacing a repository at the same path requires new approval.
+# where <key> binds the canonical repo root, Git/object directory identities and trusted
+# content hash. The marker also records an approved commit: unrelated history
+# requires new approval even if the common Git directory itself is preserved.
 # Trust approves command definitions, including any code they delegate to; it
 # does not pin script contents, dependencies or repository snapshot state.
 
@@ -22,8 +25,9 @@ _GTR_TRUST_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gtr/trusted"
 # Read ownership and permission bits on both GNU and BSD systems.
 _hooks_storage_stat() {
   local metadata
+  # BSD %Lp drops special bits such as sticky; callers mask the full mode.
   metadata=$(stat -c '%u:%a' "$1" 2>/dev/null) ||
-    metadata=$(stat -f '%u:%Lp' "$1" 2>/dev/null) || return 1
+    metadata=$(stat -f '%u:%p' "$1" 2>/dev/null) || return 1
   case "$metadata" in
     *[!0-9:]*|:*|*:) return 1 ;;
   esac
@@ -174,7 +178,7 @@ _hooks_snapshot_is_trusted() {
 _hooks_content_hash() {
   local hook_content="$1"
   [ -n "$hook_content" ] || return 1
-  printf '%s\n' "$hook_content" | shasum -a 256 | cut -d' ' -f1
+  printf '%s\n' "$hook_content" | _hooks_sha256
 }
 
 # Compute a content hash of all current trusted command entries in a .gtrconfig file.
@@ -201,27 +205,6 @@ _hooks_repo_root() {
   )
 }
 
-# Identify this repository instance, rather than just its reusable path.
-# Use the common Git directory so normal commits and linked worktrees do not
-# invalidate approval. Require a known birth time and preserve nanoseconds to
-# distinguish rapid inode reuse. Filesystems without birth times fail closed.
-# GNU %W is whole seconds even with precision; %w retains birth nanoseconds.
-# Do not use a repository-controlled config value or file as an identity token.
-_hooks_repo_identity() {
-  local repo_root="$1"
-  local common_dir identity birth_time
-  common_dir=$(git -C "$repo_root" rev-parse --git-common-dir 2>/dev/null) || return 1
-  common_dir=$(cd "$repo_root" && cd "$common_dir" && pwd -P) || return 1
-  identity=$(LC_ALL=C TZ=UTC stat -c '%d:%i:%W:%w' "$common_dir" 2>/dev/null) ||
-    identity=$(LC_ALL=C stat -f '%d:%i:%.9FB' "$common_dir" 2>/dev/null) || return 1
-  birth_time="${identity#*:*:}"
-  birth_time="${birth_time%%:*}"
-  case "$birth_time" in
-    ''|0|0.*|*[!0-9.]*) return 1 ;;
-  esac
-  printf '%s\n%s\n' "$common_dir" "$identity"
-}
-
 # Resolve the canonical path for a .gtrconfig file
 # Usage: _hooks_canonical_config_path <config_file>
 _hooks_canonical_config_path() {
@@ -243,7 +226,7 @@ _hooks_reviewed_trust_key() {
   if [ -z "$repo_identity" ]; then
     repo_identity=$(_hooks_repo_identity "$repo_root") || return 1
   fi
-  printf 'v3\n%s\n%s\n%s\n' "$repo_root" "$repo_identity" "$hash" | shasum -a 256 | cut -d' ' -f1
+  printf 'v4\n%s\n%s\n%s\n' "$repo_root" "$repo_identity" "$hash" | _hooks_sha256
 }
 
 # Compute the repo-scoped trust key for the current trusted command content
@@ -289,17 +272,19 @@ _hooks_trust_path_for_content() {
   _hooks_reviewed_trust_path "$1" "$2"
 }
 
-# Check whether a trust marker matches the canonical config path.
+# Check the canonical config path and continuity with the approved history.
 # Usage: _hooks_marker_matches_config <trust_path> <config_file>
 _hooks_marker_matches_config() {
   local trust_path="$1"
   local config_file="$2"
-  local marker_content canonical_config_file
+  local marker_content canonical_config_file approved_commit
 
   trust_path=$(_hooks_safe_trust_path "$trust_path") || return 1
   marker_content="$(cat "$trust_path" 2>/dev/null)" || return 1
   canonical_config_file=$(_hooks_canonical_config_path "$config_file") || return 1
-  [ "$marker_content" = "$canonical_config_file" ]
+  approved_commit="${marker_content%%$'\n'*}"
+  [ "${marker_content#*$'\n'}" = "$canonical_config_file" ] || return 1
+  _hooks_history_matches "${canonical_config_file%/*}" "$approved_commit"
 }
 
 # Check if .gtrconfig command definitions are trusted for the current repository
@@ -315,10 +300,11 @@ _hooks_are_trusted() {
 }
 
 # Write a trust marker that matches the reviewed command definitions
-# Usage: _hooks_write_trust_marker <trust_path> [config_file]
+# Usage: _hooks_write_trust_marker <trust_path> <config_file> [approved_commit]
 _hooks_write_trust_marker() {
   local trust_path="$1"
   local config_file="${2:-}"
+  local approved_commit="${3:-}"
   local temp_path=""
   local canonical_config_file=""
 
@@ -329,9 +315,12 @@ _hooks_write_trust_marker() {
     return 1
   }
   canonical_config_file=$(_hooks_canonical_config_path "$config_file") || return 1
+  if [ -z "$approved_commit" ]; then
+    approved_commit=$(git -C "${canonical_config_file%/*}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  fi
   temp_path="$(umask 077; mktemp "${trust_path%/*}/.trust.XXXXXX")" || return 1
 
-  if ! printf '%s\n' "$canonical_config_file" > "$temp_path"; then
+  if ! printf '%s\n%s\n' "$approved_commit" "$canonical_config_file" > "$temp_path"; then
     rm -f "$temp_path"
     return 1
   fi
@@ -346,19 +335,23 @@ _hooks_write_trust_marker() {
 # Usage: _hooks_mark_trusted <config_file>
 _hooks_mark_trusted() {
   local config_file="$1"
-  local hook_content trust_path
+  local hook_content trust_path repo_root approved_commit
+  repo_root=$(_hooks_repo_root "$config_file") || return 1
+  approved_commit=$(git -C "$repo_root" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || true
   hook_content=$(_hooks_read_definitions "$config_file") || return 0
+  [ -n "$approved_commit" ] || return 1
   trust_path=$(_hooks_reviewed_trust_path "$config_file" "$hook_content") || return 1
 
-  _hooks_write_trust_marker "$trust_path" "$config_file"
+  _hooks_write_trust_marker "$trust_path" "$config_file" "$approved_commit"
 }
 
 # Get hooks, filtering out untrusted .gtrconfig hooks with a warning
 # Usage: _hooks_get_trusted <phase>
-# Returns hex-encoded, NUL-terminated complete values, in first-seen order.
-# This internal execution interface must not be consumed as lines of shell code.
+# Sets the caller's _gtr_hook_records (hex-encoded NUL records) and initial
+# _gtr_hook_status from the same snapshot. Dispatch records successful runs.
 _hooks_get_trusted() {
   local phase="$1"
+  _gtr_hook_status=none
   _gtr_config_check || return 1
 
   # Always include hooks from git config (user controls their own .git/config)
@@ -377,7 +370,9 @@ _hooks_get_trusted() {
     file_hooks=$(_hooks_definitions_get "$definitions" "hooks.$phase" null |
       od -An -v -tx1 | tr -d ' \n')
     if ! _hooks_snapshot_is_trusted "$config_file" "$definitions"; then
-      if [ -n "$file_hooks" ]; then
+      # Empty values encode as 00 delimiters only. They would never dispatch.
+      if [[ "$file_hooks" == *[!0]* ]]; then
+        _gtr_hook_status=skipped-untrusted
         log_warn "Untrusted .gtrconfig hooks for '$phase' phase — skipping"
         log_warn "Review hooks in $config_file, then run: git gtr trust"
       fi
@@ -389,54 +384,22 @@ _hooks_get_trusted() {
   # in Bash 3.2; no delimiter can collide with text inside a hook value.
   local seen=()
   local hook previous duplicate
-  while IFS= read -r -d '' hook; do
-    [ -n "$hook" ] || continue
-    duplicate=0
-    for previous in "${seen[@]}"; do
-      if [ "$hook" = "$previous" ]; then
-        duplicate=1
-        break
-      fi
-    done
-    [ "$duplicate" -eq 0 ] || continue
-    seen+=("$hook")
-    printf '%s\0' "$hook"
-  done < <(_hooks_decode_records "$git_hooks$file_hooks") |
-    od -An -v -tx1 | tr -d ' \n'
-}
-
-# Report the outcome a successful hook phase will have without executing it.
-# Usage: _hooks_phase_status <phase>
-# Prints one of: none, ran, skipped-untrusted, partial
-_hooks_phase_status() {
-  local phase="$1"
-  local git_hooks="" config_file="" file_hooks=""
-  local has_runnable=0 has_untrusted=0
-
-  git_hooks=$(git config --get-all "gtr.hook.$phase" 2>/dev/null || true)
-  [ -n "$git_hooks" ] && has_runnable=1
-
-  config_file=$(_gtrconfig_path) || true
-  if [ -n "$config_file" ] && [ -f "$config_file" ]; then
-    file_hooks=$(git config -f "$config_file" --get-all "hooks.$phase" 2>/dev/null || true)
-    if [ -n "$file_hooks" ]; then
-      if _hooks_are_trusted "$config_file"; then
-        has_runnable=1
-      else
-        has_untrusted=1
-      fi
-    fi
-  fi
-
-  if [ "$has_runnable" -eq 1 ] && [ "$has_untrusted" -eq 1 ]; then
-    printf "partial"
-  elif [ "$has_runnable" -eq 1 ]; then
-    printf "ran"
-  elif [ "$has_untrusted" -eq 1 ]; then
-    printf "skipped-untrusted"
-  else
-    printf "none"
-  fi
+  _gtr_hook_records=$(
+    while IFS= read -r -d '' hook; do
+      [ -n "$hook" ] || continue
+      duplicate=0
+      for previous in "${seen[@]}"; do
+        if [ "$hook" = "$previous" ]; then
+          duplicate=1
+          break
+        fi
+      done
+      [ "$duplicate" -eq 0 ] || continue
+      seen+=("$hook")
+      printf '%s\0' "$hook"
+    done < <(_hooks_decode_records "$git_hooks$file_hooks") |
+      od -An -v -tx1 | tr -d ' \n'
+  )
 }
 
 # Run hooks for a specific phase
@@ -446,11 +409,10 @@ run_hooks() {
   local phase="$1"
   shift
 
-  # Get hooks, filtering untrusted .gtrconfig hooks
-  local hooks
-  hooks=$(_hooks_get_trusted "$phase") || return 1
+  local _gtr_hook_records
+  _hooks_get_trusted "$phase" || return 1
 
-  if [ -z "$hooks" ]; then
+  if [ -z "$_gtr_hook_records" ]; then
     # No hooks configured for this phase
     return 0
   fi
@@ -486,13 +448,20 @@ run_hooks() {
       log_error "Hook $hook_count failed with exit code $rc"
       failed=$((failed + 1))
     fi
-  done < <(_hooks_decode_records "$hooks")
+  done < <(_hooks_decode_records "$_gtr_hook_records")
 
   if [ "$failed" -gt 0 ]; then
     log_warn "$failed hook(s) failed"
     return 1
   fi
 
+  if [ "$hook_count" -gt 0 ]; then
+    if [ "$_gtr_hook_status" = skipped-untrusted ]; then
+      _gtr_hook_status=partial
+    else
+      _gtr_hook_status=ran
+    fi
+  fi
   return 0
 }
 
@@ -530,10 +499,10 @@ run_hooks_export() {
   local phase="$1"
   shift
 
-  local hooks
-  hooks=$(_hooks_get_trusted "$phase") || return 1
+  local _gtr_hook_records _gtr_hook_status
+  _hooks_get_trusted "$phase" || return 1
 
-  if [ -z "$hooks" ]; then
+  if [ -z "$_gtr_hook_records" ]; then
     return 0
   fi
 
@@ -555,5 +524,5 @@ run_hooks_export() {
 
     # eval directly (no subshell) so exports persist
     eval "$hook" </dev/null || log_warn "Hook $hook_count failed (continuing)"
-  done < <(_hooks_decode_records "$hooks")
+  done < <(_hooks_decode_records "$_gtr_hook_records")
 }
