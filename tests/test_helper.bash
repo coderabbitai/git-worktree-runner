@@ -131,6 +131,7 @@ trust_path_without_shasum() {
   mkdir -p "$bin_dir" || return 1
   for name in bash sh fish zsh git basename dirname cat grep id ls mkdir mktemp mv od paste readlink rm sed sha256sum stat tr uname; do
     executable=$(type -P "$name") || continue
+    case "$executable" in /*) ;; *) executable="$PWD/$executable" ;; esac
     ln -s "$executable" "$bin_dir/$name" || return 1
   done
   printf '%s' "$bin_dir"
