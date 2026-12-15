@@ -83,3 +83,8 @@ _resolve_with_gitignore() {
   _resolve_with_gitignore 'a[b]' 'a\[b\]/*'
   [ "$WARNED" = 0 ]
 }
+
+@test "gitignore check: child-only pattern like gtr-* does not suppress warning for unignored dir" {
+  _resolve_with_gitignore "worktrees" "gtr-*"
+  [ "$WARNED" = 1 ]
+}

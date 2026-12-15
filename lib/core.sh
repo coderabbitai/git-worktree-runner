@@ -67,13 +67,15 @@ _canonicalize_path_into() {
   printf -v "$1" '%s' "${_canonical_path%$'\n.'}"
 }
 
-# Check whether Git ignores files placed under rel_path in repo_root.
-# Delegates to `git check-ignore` so regex and glob metacharacters (e.g. '.',
-# '+', '$', unescaped vs escaped '[...]') follow Git's actual ignore rules.
+# Check whether Git ignores the directory rel_path in repo_root.
+# Delegates to `git check-ignore` on "$rel/" so regex and glob metacharacters
+# (e.g. '.', '+', '$', unescaped vs escaped '[...]') follow Git's actual ignore
+# rules without relying on a synthetic child name that a pattern like `gtr-*`
+# could match.
 # Usage: _gitignore_ignores_dir <repo_root> <rel_path>
 _gitignore_ignores_dir() {
   local repo_root="$1" rel="$2"
-  git -C "$repo_root" check-ignore -q --no-index -- "$rel/gtr-ignore-check" 2>/dev/null
+  git -C "$repo_root" check-ignore -q --no-index -- "$rel/" 2>/dev/null
 }
 
 # Resolve the base directory for worktrees
