@@ -19,30 +19,35 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
-@test "_hooks_phase_status reports none without configured hooks" {
-  [ "$(_hooks_phase_status postCreate)" = "none" ]
+@test "run_hooks reports none without configured hooks" {
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "none" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted git config hooks" {
+@test "run_hooks reports ran for trusted git config hooks" {
   git config --add gtr.hook.postCreate "echo local"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports skipped-untrusted for untrusted file hooks" {
+@test "run_hooks reports skipped-untrusted for untrusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "skipped-untrusted" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "skipped-untrusted" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted file hooks" {
+@test "run_hooks reports ran for trusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
   _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports partial for runnable and untrusted hooks" {
+@test "run_hooks reports partial for runnable and untrusted hooks" {
   git config --add gtr.hook.postCreate "echo local"
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "partial" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "partial" ]
 }
 
 @test "_hooks_file_hash matches the init wrapper trust hash" {
@@ -70,78 +75,40 @@ EOF
 }
 
 @test "trust hashing rejects malformed digests when neither tool works" {
-  local bin_dir="$BATS_TEST_TMPDIR/bin"
-  mkdir "$bin_dir"
-  ln -s "$(type -P cat)" "$bin_dir/cat"
-  printf '#!/bin/sh\necho invalid\n' > "$bin_dir/shasum"
-  chmod +x "$bin_dir/shasum"
-  PATH="$bin_dir" run _hooks_content_hash 'definitions'
+  use_hash_fixture "$BATS_TEST_TMPDIR/bin" malformed
+  run _hooks_content_hash 'definitions'
   [ "$status" -ne 0 ]
   [ -z "$output" ]
 }
 
-@test "trust hashing ignores empty and relative PATH entries after changing directory" {
-  local expected bin_dir="$BATS_TEST_TMPDIR/absolute bin" tool=sha256sum
-  type -P sha256sum >/dev/null || tool=shasum
+@test "trust hashing ignores checkout tools on absolute, relative and empty PATH entries" {
+  local expected tool
   expected=$(_hooks_content_hash 'definitions')
-  mkdir "$bin_dir" relative
-  ln -s "$(type -P cat)" "$bin_dir/cat"
-  ln -s "$(type -P "$tool")" "relative/$tool"
-  ln -s "$(type -P "$tool")" "./$tool"
-  (
-    PATH=":relative:.:$bin_dir:"
-    if _hooks_content_hash 'definitions'; then return 1; fi
-    PATH="$bin_dir:$TEST_REPO/relative"
-    [ "$(_hooks_content_hash 'definitions')" = "$expected" ]
-  )
+  mkdir -p "$TEST_REPO/local tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$PWD/lookup-log"\nexit 1\n' > "$TEST_REPO/local tools/$tool"
+    chmod +x "$TEST_REPO/local tools/$tool"
+    ln -s "local tools/$tool" "$tool"
+  done
+  local actual
+  actual=$(PATH=":$TEST_REPO/local tools:.:local tools:$PATH" _hooks_content_hash 'definitions') || true
+  [ ! -e "$TEST_REPO/lookup-log" ]
+  [ "$actual" = "$expected" ]
 }
 
-@test "trust markers work when shasum is not installed" {
+@test "trust markers work with missing or broken system shasum" {
   command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
-  cat > "$TEST_REPO/.gtrconfig" <<'EOF'
-[hooks]
-  postCd = echo hi
-EOF
-
-  local expected
-  expected="$(_hooks_file_hash "$TEST_REPO/.gtrconfig")"
-
-  local no_shasum_path
-  no_shasum_path="$(trust_path_without_shasum "$BATS_TEST_TMPDIR/bin")"
-
-  (
-    PATH="$no_shasum_path"
-    if command -v shasum >/dev/null 2>&1; then
-      exit 1
-    fi
-
-    [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
-    _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
-    _hooks_are_trusted "$TEST_REPO/.gtrconfig"
-  )
-}
-
-@test "trust markers work when shasum is installed but cannot run" {
-  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
-  cat > "$TEST_REPO/.gtrconfig" <<'EOF'
-[hooks]
-  postCd = echo hi
-EOF
-
-  local expected
-  expected="$(_hooks_file_hash "$TEST_REPO/.gtrconfig")"
-
-  local broken_shasum_path
-  broken_shasum_path="$(trust_path_without_shasum "$BATS_TEST_TMPDIR/bin")"
-  printf '#!/bin/sh\nexit 127\n' > "$broken_shasum_path/shasum"
-  chmod +x "$broken_shasum_path/shasum"
-
-  (
-    PATH="$broken_shasum_path"
-    [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
-    _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
-    _hooks_are_trusted "$TEST_REPO/.gtrconfig"
-  )
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo hi'
+  local expected state
+  expected=$(_hooks_file_hash "$TEST_REPO/.gtrconfig")
+  for state in missing broken; do
+    (
+      use_hash_fixture "$BATS_TEST_TMPDIR/$state" "$state"
+      [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
+      _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+      _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+    )
+  done
 }
 
 @test "_hooks_mark_trusted creates a marker recognized by _hooks_are_trusted" {

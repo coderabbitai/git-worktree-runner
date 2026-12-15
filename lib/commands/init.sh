@@ -155,18 +155,18 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 18 hashes trusted hooks with sha256sum when shasum is not installed.
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-18}"
+  # Schema 19 restricts trust hashing to system tools in all generated shells.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-19}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
-  local first_line cached_output
+  # One read keeps the stamp and body together across atomic replacements.
+  local cached_output
   if _init_cache_is_safe "$cache_dir" "$cache_file" 2>/dev/null &&
     [ -f "$cache_file" ] &&
-    first_line="$(head -1 "$cache_file" 2>/dev/null)" &&
-    [ "$first_line" = "$cache_stamp" ] &&
-    cached_output="$(tail -n +2 "$cache_file" 2>/dev/null)"; then
-    printf '%s\n' "$cached_output"
+    cached_output="$(cat "$cache_file" 2>/dev/null)" &&
+    [[ "$cached_output" == "$cache_stamp"$'\n'* ]]; then
+    printf '%s\n' "${cached_output#*$'\n'}"
     return 0
   fi
 
@@ -457,7 +457,7 @@ _init_emit_fish_trust_helpers() {
   printf "function __FUNC___hooks_repo_identity\n  command bash -c '%s\n_hooks_repo_identity \"\$1\"' bash \"\$argv[1]\"\nend\n" "$identity_helper"
   hash_helper=$(typeset -f _hooks_sha256 |
     sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
-  printf "function __FUNC___sha256\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
+  printf "function __FUNC___sha256\n  set -lx PATH /usr/bin /bin /usr/sbin /sbin\n  command bash -c '%s\n_hooks_sha256'\nend\n" "$hash_helper"
   cat <<'FISH'
 function __FUNC___gtrconfig_path
   set -l _gtr_git_common_dir (git rev-parse --git-common-dir 2>/dev/null)

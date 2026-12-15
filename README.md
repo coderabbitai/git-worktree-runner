@@ -427,6 +427,8 @@ git gtr trust                              # Review and approve .gtrconfig comma
 
 Trust is bound to the repository path, the filesystem identities of its common Git directory and object database, executable command definitions, and shared history with an approved commit. Replacing either directory, introducing unrelated history, or changing hooks or editor/AI defaults requires approval again. Normal commits, garbage collection, and related branches retain approval. Older approvals also require renewal. See the [configuration guide](docs/configuration.md) for the full boundary.
 
+GTR verifies approvals with `shasum -a 256`, falling back to `sha256sum`. It looks for these tools only in `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` so a checkout on `PATH` cannot supply the verifier. If neither tool works there, shared commands remain untrusted.
+
 Hooks and defaults from Git configuration do not require `.gtrconfig` approval,
 but GTR first checks configuration ownership and write permissions. It refuses
 configuration files, included files, symlink targets, or parent directories that

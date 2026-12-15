@@ -347,10 +347,11 @@ _hooks_mark_trusted() {
 
 # Get hooks, filtering out untrusted .gtrconfig hooks with a warning
 # Usage: _hooks_get_trusted <phase>
-# Returns hex-encoded, NUL-terminated complete values, in first-seen order.
-# This internal execution interface must not be consumed as lines of shell code.
+# Sets the caller's _gtr_hook_records (hex-encoded NUL records) and initial
+# _gtr_hook_status from the same snapshot. Dispatch records successful runs.
 _hooks_get_trusted() {
   local phase="$1"
+  _gtr_hook_status=none
   _gtr_config_check || return 1
 
   # Always include hooks from git config (user controls their own .git/config)
@@ -370,6 +371,7 @@ _hooks_get_trusted() {
       od -An -v -tx1 | tr -d ' \n')
     if ! _hooks_snapshot_is_trusted "$config_file" "$definitions"; then
       if [ -n "$file_hooks" ]; then
+        _gtr_hook_status=skipped-untrusted
         log_warn "Untrusted .gtrconfig hooks for '$phase' phase — skipping"
         log_warn "Review hooks in $config_file, then run: git gtr trust"
       fi
@@ -381,54 +383,22 @@ _hooks_get_trusted() {
   # in Bash 3.2; no delimiter can collide with text inside a hook value.
   local seen=()
   local hook previous duplicate
-  while IFS= read -r -d '' hook; do
-    [ -n "$hook" ] || continue
-    duplicate=0
-    for previous in "${seen[@]}"; do
-      if [ "$hook" = "$previous" ]; then
-        duplicate=1
-        break
-      fi
-    done
-    [ "$duplicate" -eq 0 ] || continue
-    seen+=("$hook")
-    printf '%s\0' "$hook"
-  done < <(_hooks_decode_records "$git_hooks$file_hooks") |
-    od -An -v -tx1 | tr -d ' \n'
-}
-
-# Report the outcome a successful hook phase will have without executing it.
-# Usage: _hooks_phase_status <phase>
-# Prints one of: none, ran, skipped-untrusted, partial
-_hooks_phase_status() {
-  local phase="$1"
-  local git_hooks="" config_file="" file_hooks=""
-  local has_runnable=0 has_untrusted=0
-
-  git_hooks=$(git config --get-all "gtr.hook.$phase" 2>/dev/null || true)
-  [ -n "$git_hooks" ] && has_runnable=1
-
-  config_file=$(_gtrconfig_path) || true
-  if [ -n "$config_file" ] && [ -f "$config_file" ]; then
-    file_hooks=$(git config -f "$config_file" --get-all "hooks.$phase" 2>/dev/null || true)
-    if [ -n "$file_hooks" ]; then
-      if _hooks_are_trusted "$config_file"; then
-        has_runnable=1
-      else
-        has_untrusted=1
-      fi
-    fi
-  fi
-
-  if [ "$has_runnable" -eq 1 ] && [ "$has_untrusted" -eq 1 ]; then
-    printf "partial"
-  elif [ "$has_runnable" -eq 1 ]; then
-    printf "ran"
-  elif [ "$has_untrusted" -eq 1 ]; then
-    printf "skipped-untrusted"
-  else
-    printf "none"
-  fi
+  _gtr_hook_records=$(
+    while IFS= read -r -d '' hook; do
+      [ -n "$hook" ] || continue
+      duplicate=0
+      for previous in "${seen[@]}"; do
+        if [ "$hook" = "$previous" ]; then
+          duplicate=1
+          break
+        fi
+      done
+      [ "$duplicate" -eq 0 ] || continue
+      seen+=("$hook")
+      printf '%s\0' "$hook"
+    done < <(_hooks_decode_records "$git_hooks$file_hooks") |
+      od -An -v -tx1 | tr -d ' \n'
+  )
 }
 
 # Run hooks for a specific phase
@@ -438,11 +408,10 @@ run_hooks() {
   local phase="$1"
   shift
 
-  # Get hooks, filtering untrusted .gtrconfig hooks
-  local hooks
-  hooks=$(_hooks_get_trusted "$phase") || return 1
+  local _gtr_hook_records
+  _hooks_get_trusted "$phase" || return 1
 
-  if [ -z "$hooks" ]; then
+  if [ -z "$_gtr_hook_records" ]; then
     # No hooks configured for this phase
     return 0
   fi
@@ -478,13 +447,20 @@ run_hooks() {
       log_error "Hook $hook_count failed with exit code $rc"
       failed=$((failed + 1))
     fi
-  done < <(_hooks_decode_records "$hooks")
+  done < <(_hooks_decode_records "$_gtr_hook_records")
 
   if [ "$failed" -gt 0 ]; then
     log_warn "$failed hook(s) failed"
     return 1
   fi
 
+  if [ "$hook_count" -gt 0 ]; then
+    if [ "$_gtr_hook_status" = skipped-untrusted ]; then
+      _gtr_hook_status=partial
+    else
+      _gtr_hook_status=ran
+    fi
+  fi
   return 0
 }
 
@@ -522,10 +498,10 @@ run_hooks_export() {
   local phase="$1"
   shift
 
-  local hooks
-  hooks=$(_hooks_get_trusted "$phase") || return 1
+  local _gtr_hook_records _gtr_hook_status
+  _hooks_get_trusted "$phase" || return 1
 
-  if [ -z "$hooks" ]; then
+  if [ -z "$_gtr_hook_records" ]; then
     return 0
   fi
 
@@ -547,5 +523,5 @@ run_hooks_export() {
 
     # eval directly (no subshell) so exports persist
     eval "$hook" </dev/null || log_warn "Hook $hook_count failed (continuing)"
-  done < <(_hooks_decode_records "$hooks")
+  done < <(_hooks_decode_records "$_gtr_hook_records")
 }

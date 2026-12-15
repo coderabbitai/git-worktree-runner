@@ -228,6 +228,25 @@ _cmd_create_capture_stdout() {
   grep -q "Untrusted .gtrconfig hooks" "$stderr_file"
 }
 
+@test "cmd_create --porcelain reports the trust decision made at dispatch" {
+  local result config="$TEST_REPO/.gtrconfig"
+  git config -f "$config" hooks.postCreate 'touch approved-ran'
+  _hooks_mark_trusted "$config"
+
+  # Replace the approved definition just as dispatch starts, after creation.
+  eval "$(declare -f run_hooks_in | sed '1s/run_hooks_in/original_run_hooks_in/')"
+  run_hooks_in() {
+    _hooks_are_trusted "$TEST_REPO/.gtrconfig" || return 1
+    git config -f "$TEST_REPO/.gtrconfig" hooks.postCreate 'touch replacement-ran' || return 1
+    original_run_hooks_in "$@"
+  }
+  result=$(cmd_create changed-hooks --from HEAD --no-fetch --porcelain 2>"$BATS_TEST_TMPDIR/dispatch.log")
+  grep -q 'Untrusted .gtrconfig hooks' "$BATS_TEST_TMPDIR/dispatch.log"
+  [[ "$result" == *$'\nhook_status\tskipped-untrusted' ]]
+  [ ! -e "$TEST_WORKTREES_DIR/changed-hooks/approved-ran" ]
+  [ ! -e "$TEST_WORKTREES_DIR/changed-hooks/replacement-ran" ]
+}
+
 @test "cmd_create --porcelain reports disabled hooks with --no-hooks" {
   local result expected_path
   git config --add gtr.hook.postCreate "touch should-not-run"

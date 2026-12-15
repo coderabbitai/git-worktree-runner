@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ### Fixed
 
-- `git gtr trust` and the Bash, Zsh, and Fish shell integrations fall back to `sha256sum` when `shasum` is missing or fails. Existing approvals remain valid ([#204](https://github.com/coderabbitai/git-worktree-runner/pull/204)).
+- `git gtr trust` and the Bash, Zsh, and Fish helpers use system directories for hashing and fall back to `sha256sum` when `shasum` is missing or fails. Existing approvals remain valid with either tool ([#204](https://github.com/coderabbitai/git-worktree-runner/pull/204)).
+- `git gtr new --porcelain` reports which hooks ran or were skipped at dispatch, even if the configuration changed during creation.
+- `git gtr init` reads the cache stamp and shell helper together so concurrent upgrades cannot mix versions.
 
 ## [3.1.0] - 2026-11-17
 

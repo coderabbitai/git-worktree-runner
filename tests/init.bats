@@ -145,14 +145,13 @@ SCRIPT
 run_generated_fish_gtrconfig_post_cd_hooks() {
   local trust_state="$1"
   local shasum_state="${2:-normal}"
-  local root repo wt xdg init_file fish_path
+  local root repo wt xdg init_file
 
   root=$(cd -P "$(mktemp -d)" && pwd)
   repo="$root/repo"
   wt="$root/wt"
   xdg="$root/xdg"
   init_file="$root/gtr.fish"
-  fish_path="$PATH"
 
   git init --quiet "$repo"
   git -C "$repo" config user.name "Test User"
@@ -168,8 +167,6 @@ run_generated_fish_gtrconfig_post_cd_hooks() {
   ai = codex
 CFG
 
-  cmd_init fish > "$init_file"
-
   if [ "$trust_state" = "trusted" ]; then
     (
       export XDG_CONFIG_HOME="$xdg"
@@ -180,14 +177,10 @@ CFG
   fi
 
   if [ "$shasum_state" != normal ]; then
-    fish_path=$(trust_path_without_shasum "$root/bin") || return 1
-    if [ "$shasum_state" = broken ]; then
-      printf '#!/bin/sh\nexit 127\n' > "$fish_path/shasum"
-      chmod +x "$fish_path/shasum"
-    fi
+    use_hash_fixture "$root/bin" "$shasum_state" || return 1
   fi
-
-  PATH="$fish_path" XDG_CONFIG_HOME="$xdg" fish -c '
+  XDG_CACHE_HOME="$root/cache" cmd_init fish > "$init_file" || return 1
+  XDG_CONFIG_HOME="$xdg" fish -c '
     source "$argv[1]"
     set -l wt "$argv[2]"
     set -l root "$argv[3]"
@@ -560,8 +553,27 @@ run_generated_v2_trust_upgrade() (
   [[ "$output" == *"git gtr list --porcelain"* ]]
 }
 
+@test "generated shell hash helpers ignore checksum programs in absolute PATH entries" {
+  local root="$BATS_TEST_TMPDIR" shell_name tool expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  mkdir "$root/tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$HASH_LOG"\nexit 1\n' > "$root/tools/$tool"
+    chmod +x "$root/tools/$tool"
+  done
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$root/init"
+    run env PATH="$root/tools:$PATH" HASH_LOG="$root/called" INIT_FILE="$root/init" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; printf "definitions\n" | gtr_sha256'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ]
+    [ ! -e "$root/called" ]
+  done
+}
+
 check_generated_hash_fallback() {
-  local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg bin_dir
+  local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg
   require_runtime_shell "$shell_name"
   command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
   repo="$root/repo"
@@ -583,15 +595,11 @@ CFG
     _hooks_mark_trusted "$repo/.gtrconfig"
   )
 
-  bin_dir=$(trust_path_without_shasum "$root/bin")
-  cmd_init "$shell_name" > "$root/init"
   local state
   for state in missing broken; do
-    if [ "$state" = broken ]; then
-      printf '#!/bin/sh\nexit 127\n' > "$bin_dir/shasum"
-      chmod +x "$bin_dir/shasum"
-    fi
-    run env PATH="$bin_dir" "$shell_name" -c '
+    use_hash_fixture "$root/$state" "$state"
+    XDG_CACHE_HOME="$root/cache-$state" cmd_init "$shell_name" > "$root/init"
+    run "$shell_name" -c '
       compdef() { :; }
       source "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"
     ' _ "$root/init" "$repo/.gtrconfig" "$xdg/gtr/trusted"
@@ -1240,14 +1248,14 @@ CFG
   mkdir -p "$XDG_CACHE_HOME/gtr"
   for shell_name in bash zsh fish; do
     for func_name in gtr gwtr; do
-      for schema in 17 16 15 14 13 12 11 10 9 8 7 6; do
+      for schema in 18 17 16 15 14 13 12 11 10 9 8 7 6; do
         cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
         printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
           "$schema" "$func_name" "$shell_name" > "$cache_file"
         run cmd_init "$shell_name" --as "$func_name"
         [ "$status" -eq 0 ]
         [[ "$output" != *old-cache* ]]
-        [[ "$(head -1 "$cache_file")" == *"init=18"* ]]
+        [[ "$(head -1 "$cache_file")" == *"init=19"* ]]
       done
     done
   done
@@ -1276,15 +1284,15 @@ run_documented_init_upgrade() (
     if [ "$shell_name" = zsh ]; then
       snippet='compdef() { :; }'$'\n'"$snippet"
     fi
-    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do
       version="$cli_version"
-      [ "$schema" != 18 ] || version=old-version
+      [ "$schema" != 19 ] || version=old-version
       printf '# gtr-cache: version=%s init=%s func=gtr shell=%s\n' \
         "$version" "$schema" "$shell_name" > "$cache_file"
       printf '%s\n' 'echo stale > "$STALE_CACHE_MARKER"' >> "$cache_file"
       "$shell_name" -c "$snippet"
       [ ! -f "$STALE_CACHE_MARKER" ]
-      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=18 "* ]]
+      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=19 "* ]]
     done
   done
 )

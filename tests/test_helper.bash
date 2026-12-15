@@ -125,14 +125,26 @@ SCRIPT
   export PATH="$MOCK_BIN_DIR:$PATH"
 }
 
-# Expose only the tools needed by trust tests without linking the entire PATH.
-trust_path_without_shasum() {
-  local bin_dir="$1" name executable
+# Simulate a minimal system installation in the test process only. The real
+# verifier must never accept a configurable search path from the environment.
+use_hash_fixture() {
+  local bin_dir="$1" state="$2"
   mkdir -p "$bin_dir" || return 1
-  for name in bash sh fish zsh git basename dirname cat grep id ls mkdir mktemp mv od paste readlink rm sed sha256sum stat tr uname; do
-    executable=$(type -P "$name") || continue
-    case "$executable" in /*) ;; *) executable="$PWD/$executable" ;; esac
-    ln -s "$executable" "$bin_dir/$name" || return 1
-  done
-  printf '%s' "$bin_dir"
+  ln -s "$(type -P cat)" "$bin_dir/cat" || return 1
+  if [ "$state" = malformed ]; then
+    printf '#!/bin/sh\necho invalid\n' > "$bin_dir/shasum"
+    chmod +x "$bin_dir/shasum"
+  else
+    ln -s "$(type -P sha256sum)" "$bin_dir/sha256sum" || return 1
+    if [ "$state" = broken ]; then
+      printf '#!/bin/sh\nexit 127\n' > "$bin_dir/shasum"
+      chmod +x "$bin_dir/shasum"
+    fi
+  fi
+  export GTR_TEST_HASH_BIN="$bin_dir"
+  sed 's|^  local PATH=/usr/bin:/bin:/usr/sbin:/sbin$|  local PATH="$GTR_TEST_HASH_BIN"|' \
+    "$PROJECT_ROOT/lib/trust_history.sh" > "$bin_dir/fixture.sh" || return 1
+  grep -q 'local PATH="$GTR_TEST_HASH_BIN"' "$bin_dir/fixture.sh" || return 1
+  # shellcheck disable=SC1090
+  . "$bin_dir/fixture.sh"
 }
