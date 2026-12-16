@@ -3,48 +3,79 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**/*.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'CODE_OF_CONDUCT.md'
   pull_request:
     branches: [main]
+    # README.md contains shell snippets exercised by tests/init.bats.
+    paths-ignore:
+      - 'docs/**/*.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'CODE_OF_CONDUCT.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  shellcheck:
-    name: ShellCheck
+  checks:
+    name: ShellCheck and completions
     runs-on: ubuntu-latest
+    outputs:
+      release_only: ${{ steps.release.outputs.release_only }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          fetch-depth: 2
           persist-credentials: false
-
-      - name: Verify ShellCheck is available
-        run: shellcheck --version
 
       - name: Run ShellCheck
         run: |
           shellcheck bin/gtr bin/git-gtr lib/*.sh lib/commands/*.sh adapters/editor/*.sh adapters/ai/*.sh
 
-  completions:
-    name: Completions
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          persist-credentials: false
-
       - name: Verify completion files are up to date
         run: ./scripts/generate-completions.sh --check
 
+      - name: Smoke-test version-only releases
+        id: release
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Multi-commit pushes and any other code change need the full suite.
+          if [[ "$(git rev-parse HEAD^)" == "$BEFORE" ]] &&
+             [[ "$(git diff --name-only "$BEFORE" HEAD)" == $'CHANGELOG.md\nbin/git-gtr' ]] &&
+             [[ "$(git diff --numstat "$BEFORE" HEAD -- bin/git-gtr)" == $'1\t1\tbin/git-gtr' ]] &&
+             git diff --quiet -I '^GTR_VERSION="[0-9]+\.[0-9]+\.[0-9]+"$' "$BEFORE" HEAD -- bin/git-gtr; then
+            version=$(sed -n 's/^GTR_VERSION="\(.*\)"$/\1/p' bin/git-gtr)
+            actual=$(./bin/gtr --version)
+            [[ "$actual" == "git gtr version $version" ]]
+            grep -F "## [$version] - " CHANGELOG.md
+            echo "release_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
   bash-compatibility:
-    name: macOS Bash 3.2
+    name: macOS Bash 3.2 (${{ matrix.shard }})
+    needs: checks
+    if: needs.checks.outputs.release_only != 'true'
     runs-on: macos-latest
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
 
       - name: Exercise CLI startup and shell integration with system Bash
+        if: matrix.shard == 0
         shell: /bin/bash --noprofile --norc -eo pipefail {0}
         run: |
           export PATH="$PWD/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -64,8 +95,11 @@ jobs:
       - name: Install BATS and Fish for integration tests
         run: brew install bats-core fish
 
-      - name: Run full test suite with system Bash
+      - name: Run test shard with system Bash
         shell: /bin/bash --noprofile --norc -eo pipefail {0}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
           # Keep BATS and CLI shebangs on Bash 3.2, even when Homebrew has Bash.
           export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -75,10 +109,18 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
           export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
           : > "$GIT_CONFIG_GLOBAL"
-          bats tests/
+          # Round-robin by file so new suites are included automatically.
+          files=(tests/*.bats)
+          shard=()
+          for ((i = SHARD; i < ${#files[@]}; i += SHARDS)); do
+            shard+=("${files[i]}")
+          done
+          bats "${shard[@]}"
 
   test:
     name: Tests
+    needs: checks
+    if: needs.checks.outputs.release_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

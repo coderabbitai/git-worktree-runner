@@ -252,7 +252,7 @@ git-worktree-runner/
 ### Testing Approach
 
 - **Automated tests**: BATS test suite (`tests/`) covers core functions
-- **CI**: ShellCheck linting + BATS tests run on all PRs
+- **CI** runs ShellCheck, completion checks, and BATS on code changes
 - **Manual testing**: End-to-end workflows tested across macOS, Linux, WSL2
 - **Adapter coverage**: Built-in and generic `PATH` launch behavior is covered by BATS; product-specific behavior depends on installed tool versions
 - Community testing appreciated - please report issues!

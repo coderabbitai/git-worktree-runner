@@ -57,7 +57,7 @@ shellcheck bin/gtr bin/git-gtr lib/*.sh lib/commands/*.sh adapters/editor/*.sh a
 ./scripts/generate-completions.sh --check     # committed completions match the generator
 ```
 
-CI (`.github/workflows/lint.yml`) runs exactly these three jobs on every pull request. Smoke-test by hand in a throwaway repo: `./bin/gtr new x`, `./bin/gtr list`, `./bin/gtr go x`, `./bin/gtr rm x`.
+CI (`.github/workflows/lint.yml`) runs these checks on code changes, with BATS on Linux and macOS. Smoke-test by hand in a throwaway repo: `./bin/gtr new x`, `./bin/gtr list`, `./bin/gtr go x`, `./bin/gtr rm x`.
 
 ## Patterns & Gotchas
 

@@ -160,7 +160,15 @@ bats tests/            # Run all tests
 bats tests/copy_safety.bats  # Run a specific test file
 ```
 
-CI runs ShellCheck + BATS automatically on all PRs (`.github/workflows/lint.yml`).
+CI runs ShellCheck and verifies generated completions before running BATS on Linux and macOS.
+The macOS jobs divide `tests/*.bats` across four runners using system Bash 3.2.
+New pushes to a PR cancel its older runs. Changes confined to Markdown files under
+`docs/`, the changelog, contributing guide, or code of conduct skip CI. Changes to
+`README.md` run the tests because they exercise its shell setup examples.
+
+On `main`, a single commit changing only the numeric `GTR_VERSION` assignment
+and `CHANGELOG.md` gets a CLI version and changelog check in place of BATS.
+See [the CI workflow](.github/workflows/lint.yml) for the exact conditions.
 
 #### Manual Testing
 
