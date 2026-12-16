@@ -316,7 +316,7 @@ _expand_and_copy_pattern() {
   local preserve_paths="$4" dry_run="$5" have_globstar="$6"
   local count=0 failed=0 copy_status
 
-  if [ "$have_globstar" -eq 0 ] && echo "$pattern" | grep -q '\*\*'; then
+  if [ "$have_globstar" -eq 0 ] && [[ "$pattern" == *'**'* ]]; then
     # Fallback to find for ** patterns on Bash 3.2
     # find -path doesn't treat ** as recursive glob; it's just a wildcard that
     # won't match across the required '/' separator. For **/-prefixed patterns,
