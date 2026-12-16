@@ -6,11 +6,10 @@ set -euo pipefail
 platform=${1:?expected macos or linux}
 suite=${2:?expected --list or a suite name}
 files=()
-# Keep more cases in flight to overlap subprocess waits. Files stay sequential.
-options=(--jobs 6 --no-parallelize-across-files)
+# Overlap subprocess waits, but keep files sequential for fixture isolation.
+options=(--jobs 6 --no-parallelize-across-files --print-output-on-failure)
 
-# Keep matrix discovery and file selection on the same code path. Only
-# single-file suites use tag filters, always paired with their complement.
+# Keep matrix discovery and file selection on the same code path.
 assign() {
   if [[ "$suite" == --list ]]; then
     printf '%s\n' "$1"
@@ -30,12 +29,15 @@ select_suites() {
       linux:tests/cmd_*|linux:tests/copy_*|linux:tests/core_*|linux:tests/sparse.bats|linux:tests/integration_*) assign commands ;;
       linux:*) assign other ;;
 
-      macos:tests/init.bats)
+      # Only init.bats has the cache tag. Other shell tests belong with
+      # its untagged cases, including new cases by default.
+      macos:tests/init.bats|macos:tests/init_cache.bats|macos:tests/picker_identity.bats)
         assign init '!cache'
         assign cache cache
         ;;
       macos:tests/completion.bats) assign completion ;;
-      macos:tests/hooks.bats|macos:tests/init_hooks.bats|macos:tests/trust_storage.bats) assign hooks ;;
+      macos:tests/hooks.bats|macos:tests/init_hooks.bats|macos:tests/trust_storage.bats|macos:tests/cmd_trust.bats) assign hooks ;;
+      macos:tests/cmd_pr.bats) assign worktrees ;;
       macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats|macos:tests/bare_*|macos:tests/integration_*) assign worktrees ;;
       macos:tests/cmd_*) assign commands ;;
       macos:*) assign other ;;
