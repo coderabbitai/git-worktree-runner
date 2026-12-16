@@ -72,7 +72,7 @@ _canonicalize_path_into() {
 resolve_base_dir() {
   local repo_root="$1"
   local repo_name
-  local base_dir
+  local base_dir template=""
 
   repo_name=$(basename "$repo_root")
 
@@ -85,7 +85,8 @@ resolve_base_dir() {
   else
     # Consume only the configured text. A repository name may itself contain
     # {repo}, ampersands or backslashes, all of which must stay literal.
-    local template="$base_dir" token='{repo}' before rest="$base_dir"
+    local token='{repo}' before rest="$base_dir"
+    template="$base_dir"
     base_dir=""
     while before=${rest%%"$token"*} && [ "$before" != "$rest" ]; do
       rest=${rest#*"$token"}
@@ -145,9 +146,31 @@ resolve_base_dir() {
     canonical_repo_root="$repo_root"
   fi
 
+  # For a missing/../ segment, project the directory mkdir -p would reach.
+  # Only use this for the warning. An uncreated path must stay missing for clean.
+  local destination="$base_dir"
+  if [[ "$template" == *"{repo}"* && "$base_dir/" == */../* && ! -d "$base_dir" ]]; then
+    local pending="${base_dir#/}/" part
+    destination=""
+    while [ -n "$pending" ]; do
+      part=${pending%%/*}
+      pending=${pending#*/}
+      case "$part" in
+        ""|.) continue ;;
+        ..) destination=${destination%/*} ;;
+        *)
+          destination="$destination/$part"
+          if [ -L "$destination" ]; then
+            _canonicalize_path_into destination "$destination" || break
+          fi
+          ;;
+      esac
+    done
+  fi
+
   # Warn if worktree dir is inside repo (but not a sibling)
-  if [[ "$base_dir" == "$canonical_repo_root"/* ]]; then
-    local rel_path="${base_dir#"$canonical_repo_root"/}"
+  if [[ "$destination" == "$canonical_repo_root"/* ]]; then
+    local rel_path="${destination#"$canonical_repo_root"/}"
     # Check if .gitignore exists and whether it includes the worktree directory
     if [ -f "$canonical_repo_root/.gitignore" ]; then
       if ! grep -qE "^/?${rel_path}/?\$|^/?${rel_path}/\*?\$" "$canonical_repo_root/.gitignore" 2>/dev/null; then

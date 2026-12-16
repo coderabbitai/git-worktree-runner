@@ -358,6 +358,22 @@ assert_cleanup_preserves_hook_commit() {
   [ -n "$(git config branch.validated-tip.description)" ]
 }
 
+@test "cmd_clean skips a replacement worktree at the same branch and tip after preRemove" {
+  setup_validated_tip_candidate
+  git config gtr.worktrees.dir '../{repo}-workspace'
+  run_hooks_in() {
+    echo pre >> "$TEST_REPO/hook-order"
+    git worktree move "$TEST_WT_PATH" "$TEST_WT_PATH-original" || return 1
+    git worktree add -q --force "$TEST_WT_PATH" validated-tip || return 1
+    echo preserve > "$TEST_WT_PATH/untracked"
+  }
+
+  run cmd_clean --merged --yes --force
+  assert_changed_candidate_is_preserved
+  [ "$(cat "$TEST_WT_PATH/untracked")" = preserve ]
+  [ "$(git -C "$TEST_WT_PATH" rev-parse HEAD)" = "$CLEAN_VALIDATED_TIP" ]
+}
+
 @test "cmd_clean preserves a branch advanced by preRemove" {
   assert_cleanup_preserves_hook_commit --merged
 }

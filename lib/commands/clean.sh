@@ -199,6 +199,13 @@ _clean_report_retained_branch() {
   log_warn "Kept branch $branch (automatic deletion cannot safely exclude concurrent checkouts)"
 }
 
+# A checkout can be replaced at the same path, branch and commit. Compare
+# both its directory and its Git link across provider checks and hooks.
+_clean_checkout_identity() {
+  LC_ALL=C TZ=UTC stat -c '%d:%i:%w' "$1" "$1/.git" 2>/dev/null ||
+    LC_ALL=C stat -f '%d:%i:%.9FB' "$1" "$1/.git" 2>/dev/null
+}
+
 # Remove worktrees whose PRs/MRs match requested cleanup states (handles squash merges)
 # Usage: _clean_prs repo_root base_dir prefix yes_mode dry_run [force] [active_worktree_path] [target_ref] [merged_mode] [closed_mode]
 _clean_prs() {
@@ -248,6 +255,13 @@ _clean_prs() {
             continue
           fi
 
+          local checkout_id current_id
+          if ! checkout_id=$(_clean_checkout_identity "$dir") || [ -z "$checkout_id" ]; then
+            log_warn "Skipping $branch (could not identify checkout)"
+            skipped=$((skipped + 1))
+            continue
+          fi
+
           # Never fall back to branch-name-only matching, even with --force.
           local branch_tip
           if ! branch_tip=$(git -C "$dir" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || \
@@ -263,6 +277,11 @@ _clean_prs() {
               log_info "[dry-run] Would remove: $branch ($dir); branch retained"
               removed=$((removed + 1))
             elif [ "$yes_mode" -eq 1 ] || prompt_yes_no "Remove worktree for '$branch' (keep branch)?"; then
+              if ! current_id=$(_clean_checkout_identity "$dir") || [ "$checkout_id" != "$current_id" ]; then
+                log_warn "Skipping $branch (checkout changed before preRemove)"
+                skipped=$((skipped + 1))
+                continue
+              fi
               log_step "Removing worktree: $branch"
 
               if ! run_hooks_in preRemove "$dir" \
@@ -286,6 +305,11 @@ _clean_prs() {
                 continue
               fi
 
+              if ! current_id=$(_clean_checkout_identity "$dir") || [ "$checkout_id" != "$current_id" ]; then
+                log_warn "Skipping $branch (checkout changed after preRemove)"
+                skipped=$((skipped + 1))
+                continue
+              fi
               if remove_worktree "$dir" "$force"; then
                 _clean_report_retained_branch "$repo_root" "$branch" "$branch_tip"
                 removed=$((removed + 1))

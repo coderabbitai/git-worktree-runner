@@ -31,11 +31,22 @@ setup() {
 }
 
 @test "a template returning to the checkout warns before creating nested directories" {
-  git config gtr.worktrees.dir '.././{repo}/new/trees'
+  local template
+  for template in '.././{repo}/new/trees' '../missing/../{repo}/new/trees'; do
+    git config gtr.worktrees.dir "$template"
+    run resolve_base_dir "$REPO"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Worktrees are inside repository at: new/trees"* ]]
+    [ ! -e "$REPO/new" ]
+  done
+}
+
+@test "template containment follows a symlink after a missing path component" {
+  ln -s "$REPO" "$REPO-link"
+  git config gtr.worktrees.dir '../missing/../{repo}-link/trees'
   run resolve_base_dir "$REPO"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Worktrees are inside repository at: new/trees"* ]]
-  [ ! -e "$REPO/new" ]
+  [[ "$output" == *"Worktrees are inside repository at: trees"* ]]
 }
 
 @test "repo placeholder follows normal config precedence for absolute, relative and home paths" {
