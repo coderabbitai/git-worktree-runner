@@ -458,16 +458,17 @@ run_generated_v2_trust_upgrade() (
   [[ "$output" == *'init trust help version'* ]]
 }
 
-@test "bash output uses git gtr list --porcelain for cd completion" {
+@test "bash cd completion uses native git worktree list, not gtr list" {
   run cmd_init bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *"git gtr list --porcelain"* ]]
+  [[ "$output" == *'worktrees="1"'*'"$(_gtr_cd_branches)"'* ]]
 }
 
 @test "bash cd completion filters ordinary branch prefixes" {
   run run_generated_bash_cd_completion gtr feature/a feature/auth feature/api bugfix
   [ "$status" -eq 0 ]
-  [ "$output" = "REPLY=feature/api feature/auth" ]
+  # Native Git orders by path, while the legacy fallback orders by branch.
+  [[ "$output" == "REPLY=feature/auth feature/api" || "$output" == "REPLY=feature/api feature/auth" ]]
 }
 
 @test "bash cd completion includes the main worktree alias" {
@@ -547,10 +548,10 @@ run_generated_v2_trust_upgrade() (
   [[ "$output" == *"cd:Change directory to worktree"* ]]
 }
 
-@test "zsh output uses git gtr list --porcelain for cd completion" {
+@test "zsh cd completion uses native git worktree list, not gtr list" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *"git gtr list --porcelain"* ]]
+  [[ "$output" == *'worktrees=("1" ${(f)"$(_gtr_cd_branches)"})'* ]]
 }
 
 @test "generated shell hash helpers ignore checksum programs in absolute PATH entries" {
@@ -654,10 +655,77 @@ CFG
   [[ "$output" == *"-a trust -d"* ]]
 }
 
-@test "fish output uses git gtr list --porcelain for cd completion" {
+@test "fish cd completion uses native git worktree list, not gtr list" {
   run cmd_init fish
   [ "$status" -eq 0 ]
-  [[ "$output" == *"git gtr list --porcelain"* ]]
+  [[ "$output" == *"using_subcommand cd' -a '(echo 1; _gtr_cd_branches)'"* ]]
+}
+
+@test "cd branch helper skips detached checkouts and ignores branch-like lines in paths" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  git worktree list --porcelain -z >/dev/null 2>&1 || skip "Git lacks -z"
+  local repo="$BATS_TEST_TMPDIR/repo" shell_name
+  git init -q "$repo"
+  cd "$repo"
+  git symbolic-ref HEAD refs/heads/main
+  git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit -qm init --allow-empty
+  git worktree add -q --detach "$BATS_TEST_TMPDIR/"$'linked\nbranch refs/heads/fake'
+  git worktree add -q -b feature/auth "$BATS_TEST_TMPDIR/topic"
+
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" --as gwtr > "$BATS_TEST_TMPDIR/init"
+    run env INIT_FILE="$BATS_TEST_TMPDIR/init" "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gwtr_cd_branches'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'main\nfeature/auth' ]
+  done
+}
+
+@test "cd branch helper rejects writable config before listing worktrees" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  local shell_name
+  git init -q "$BATS_TEST_TMPDIR/repo"
+  cd "$BATS_TEST_TMPDIR/repo"
+  chmod 0666 .git/config
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$BATS_TEST_TMPDIR/init"
+    run env INIT_FILE="$BATS_TEST_TMPDIR/init" GIT_TRACE="$BATS_TEST_TMPDIR/trace" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gtr_cd_branches'
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+    [ -s "$BATS_TEST_TMPDIR/trace" ]
+    if grep -E 'git (worktree list|gtr list)' "$BATS_TEST_TMPDIR/trace"; then
+      return 1
+    fi
+  done
+}
+
+@test "cd branch helper falls back to escaped GTR records when Git lacks -z" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  local shell_name
+  cat > "$BATS_TEST_TMPDIR/git" <<'STUB'
+#!/bin/sh
+case "$*" in
+  'worktree list --porcelain -z') exit 129 ;;
+  'gtr list --ids') printf 'path:/repo\tmain\tok\npath:/linked\ttopic\tok\n' ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+STUB
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
+  chmod +x "$BATS_TEST_TMPDIR/git"
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$BATS_TEST_TMPDIR/init"
+    run env PATH="$BATS_TEST_TMPDIR:$PATH" INIT_FILE="$BATS_TEST_TMPDIR/init" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gtr_cd_branches'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'main\ntopic' ]
+  done
 }
 
 @test "fish output validates trust marker contents" {
@@ -1211,7 +1279,7 @@ CFG
   run cmd_init bash --as myfn
   [ "$status" -eq 0 ]
   [[ "$output" == *"command git gtr"* ]]
-  [[ "$output" == *"git gtr list --porcelain"* ]]
+  [[ "$output" == *"command git gtr list --ids"* ]]
 }
 
 # ── caching (default behavior) ──────────────────────────────────────────────
@@ -1267,14 +1335,14 @@ CFG
   mkdir -p "$XDG_CACHE_HOME/gtr"
   for shell_name in bash zsh fish; do
     for func_name in gtr gwtr; do
-      for schema in 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
+      for schema in 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
         cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
         printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
           "$schema" "$func_name" "$shell_name" > "$cache_file"
         run cmd_init "$shell_name" --as "$func_name"
         [ "$status" -eq 0 ]
         [[ "$output" != *old-cache* ]]
-        [[ "$(head -1 "$cache_file")" == *"init=20"* ]]
+        [[ "$(head -1 "$cache_file")" == *"init=21"* ]]
       done
     done
   done
@@ -1303,15 +1371,15 @@ run_documented_init_upgrade() (
     if [ "$shell_name" = zsh ]; then
       snippet='compdef() { :; }'$'\n'"$snippet"
     fi
-    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
       version="$cli_version"
-      [ "$schema" != 20 ] || version=old-version
+      [ "$schema" != 21 ] || version=old-version
       printf '# gtr-cache: version=%s init=%s func=gtr shell=%s\n' \
         "$version" "$schema" "$shell_name" > "$cache_file"
       printf '%s\n' 'echo stale > "$STALE_CACHE_MARKER"' >> "$cache_file"
       "$shell_name" -c "$snippet"
       [ ! -f "$STALE_CACHE_MARKER" ]
-      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=20 "* ]]
+      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=21 "* ]]
     done
   done
 )

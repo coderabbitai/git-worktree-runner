@@ -155,8 +155,8 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 20 restricts hash tools without changing Fish's Bash lookup.
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-20}"
+  # Schema 21 reads cd completion candidates directly from Git.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-21}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
@@ -533,6 +533,31 @@ end
 FISH
 }
 
+# Keep paths (including newlines) out of branch candidates. Older Git without
+# -z falls back to GTR's escaped path records. Fish uses the same loop in Bash.
+_init_emit_cd_branches() {
+  if [ "$1" = fish ]; then
+    printf "function ___FUNC___cd_branches\n  __FUNC___check_git_config 2>/dev/null; or return 1\n  command bash -c '\n"
+  else
+    echo '___FUNC___cd_branches() ('
+    echo '  __FUNC___check_git_config 2>/dev/null || return 1'
+  fi
+  cat <<'BRANCHES'
+  set -o pipefail
+  command git worktree list --porcelain -z 2>/dev/null |
+    while IFS= read -r -d "" field; do
+      case "$field" in
+        "branch refs/heads/"*) printf "%s\n" "${field#branch refs/heads/}" ;;
+      esac
+    done || command git gtr list --ids 2>/dev/null | cut -f2
+BRANCHES
+  if [ "$1" = fish ]; then
+    printf "'\nend\n"
+  else
+    echo ')'
+  fi
+}
+
 # Emit self-contained Bash navigation, hook helpers, and wrapper completion.
 _init_bash() {
   cat <<'BASH'
@@ -541,6 +566,7 @@ _init_bash() {
 BASH
   _init_emit_posix_trust_helpers ""
   _init_emit_config_safety_helper bash
+  _init_emit_cd_branches bash
   # Embed the same quoting helper as the standalone completion, under the wrapper's
   # name. cd completion must also work when the completion asset is not loaded.
   local completion_helper
@@ -725,7 +751,7 @@ ___FUNC___completion() {
   elif [ "${COMP_WORDS[1]}" = "cd" ] && [ "$COMP_CWORD" -eq 2 ]; then
     # Filter and quote registered targets for literal acceptance by Readline.
     local worktrees
-    worktrees="1"$'\n'"$(git gtr list --porcelain 2>/dev/null | cut -f2)" || true
+    worktrees="1"$'\n'"$(___FUNC___cd_branches)" || true
     ___FUNC___quote_targets "$cur" "$worktrees"
   elif { [ "${COMP_WORDS[1]}" = "new" ] || [ "${COMP_WORDS[1]}" = "pr" ]; } && [[ "$cur" == -* ]]; then
     if type _git_gtr &>/dev/null; then
@@ -748,6 +774,7 @@ _init_zsh() {
 ZSH
   _init_emit_posix_trust_helpers "  emulate -L zsh"
   _init_emit_config_safety_helper zsh
+  _init_emit_cd_branches zsh
   cat <<'ZSH'
 __FUNC___run_post_cd_hooks() {
   emulate -L zsh
@@ -914,7 +941,7 @@ ___FUNC___completion() {
     # Completing worktree name after "cd"
     if (( CURRENT == 3 )); then
       local -a worktrees
-      worktrees=("1" ${(f)"$(git gtr list --porcelain 2>/dev/null | cut -f2)"})
+      worktrees=("1" ${(f)"$(___FUNC___cd_branches)"})
       _describe 'worktree' worktrees
     fi
     return
@@ -947,6 +974,7 @@ _init_fish() {
 FISH
   _init_emit_fish_trust_helpers
   _init_emit_config_safety_helper fish
+  _init_emit_cd_branches fish
   cat <<'FISH'
 function __FUNC___run_post_cd_hooks
   set -l dir "$argv[1]"
@@ -1138,7 +1166,7 @@ complete -f -c __FUNC__ -n '___FUNC___needs_subcommand' -a version -d 'Show vers
 complete -f -c __FUNC__ -n '___FUNC___needs_subcommand' -a help -d 'Show help'
 
 # Worktree name completions for cd
-complete -f -c __FUNC__ -n '___FUNC___using_subcommand cd' -a '(echo 1; git gtr list --porcelain 2>/dev/null | cut -f2)'
+complete -f -c __FUNC__ -n '___FUNC___using_subcommand cd' -a '(echo 1; ___FUNC___cd_branches)'
 complete -f -c __FUNC__ -n '___FUNC___using_subcommand new pr' -l cd -d 'Create and cd into the new worktree'
 FISH
 }
