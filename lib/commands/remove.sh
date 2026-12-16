@@ -115,7 +115,6 @@ _remove_preview_check_submodules() {
     path="${record#*$'\t'}"
     [ -e "$path/.git" ] || continue
     (
-      unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
       cd -P -- "$path" || return 1
       _gtr_config_check || return 1
       _remove_preview_check_submodules "$@" "$current_dir"
@@ -131,7 +130,10 @@ _remove_preview_status() (
   common=$(git rev-parse --git-common-dir) || return 1
   _canonicalize_path_into expected_common "$common" || return 1
 
-  unset CDPATH
+  # Inspect the target and its submodules with their own repository and index.
+  # GIT_CONFIG redirects git config alone, hiding includes used by git status.
+  unset CDPATH GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE
+  unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG
   cd -P -- "$worktree_path" || return 1
   [ -f .git ] && [ ! -L .git ] || return 1
   _gtr_config_check || return 1

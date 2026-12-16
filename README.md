@@ -349,10 +349,13 @@ reports the remaining valid targets.
 
 Before reading status, the preview verifies the worktree registration and
 checks Git configuration for the target and its initialized submodules,
-including worktree-specific settings and included files. It disables fsmonitor
-and optional index writes. Git can still run configured
-clean or process filters, which may write their own state. Other Git
-restrictions and hook failures can prevent actual removal.
+including worktree-specific settings and included files. It uses the target's
+own index and disables optional index writes. The preview sets
+[`core.fsmonitor=false`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor)
+to disable filesystem monitoring on Git 2.36 and later. Older versions may
+try to run `false` as a hook, and versions before 2.26 may miss changes.
+Git can still run configured clean or process filters, which may write their
+own state. Other Git restrictions and hook failures can prevent actual removal.
 
 - Modified tracked files block removal without `--force`. A locked worktree
   remains blocked even with GTR's single `--force`.

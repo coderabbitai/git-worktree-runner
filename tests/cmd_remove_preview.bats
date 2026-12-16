@@ -61,6 +61,36 @@ preview() {
   [ ! -e "$TEST_REPO/fsmonitor-ran" ]
 }
 
+@test "rm preview uses the target index even with inherited repository overrides" {
+  create_test_worktree topic
+  # Only the target index knows about this staged file.
+  echo staged > "$TEST_WT_PATH/tracked"
+  git -C "$TEST_WT_PATH" add tracked
+  rm "$TEST_WT_PATH/tracked"
+
+  run env GIT_INDEX_FILE="$TEST_REPO/.git/index" "$PROJECT_ROOT/bin/gtr" rm topic -n
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Dirty (tracked): yes"* ]]
+  run env GIT_DIR="$TEST_REPO/.git" GIT_WORK_TREE="$TEST_REPO" "$PROJECT_ROOT/bin/gtr" rm topic -n
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Dirty (tracked): yes"* ]]
+  [ "$(git -C "$TEST_WT_PATH" show :tracked)" = staged ]
+}
+
+@test "rm preview checks target includes even with inherited GIT_CONFIG" {
+  git config extensions.worktreeConfig true
+  create_test_worktree topic
+  local include="$TEST_REPO/extra.config"
+  git config -f "$include" status.showUntrackedFiles no
+  git -C "$TEST_WT_PATH" config --worktree include.path "$include"
+  chmod 0660 "$include"
+  run env GIT_CONFIG="$TEST_REPO/.git/config" "$PROJECT_ROOT/bin/gtr" rm topic --dry-run --force
+  chmod 0600 "$include"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unsafe Git configuration"* ]]
+  [[ "$output" != *"Dirty (tracked)"* ]]
+}
+
 @test "rm preview reports tracked and untracked changes and force risk" {
   create_test_worktree topic
   echo original > "$TEST_WT_PATH/tracked"
