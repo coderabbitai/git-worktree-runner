@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+### Added
+
+- `git gtr rm --dry-run` (`-n`) previews selected worktrees, local changes, locks, and optional branch deletion without running removal hooks ([#237](https://github.com/coderabbitai/git-worktree-runner/pull/237)).
+
 ### Fixed
 
 - `git gtr trust` and the Bash, Zsh, and Fish helpers use system directories for hashing and fall back to `sha256sum` when `shasum` is missing or fails. Existing approvals remain valid with either tool ([#204](https://github.com/coderabbitai/git-worktree-runner/pull/204)).

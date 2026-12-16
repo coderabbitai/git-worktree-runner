@@ -334,7 +334,40 @@ git gtr rm feature-a feature-b                     # Remove multiple
 git gtr rm my-feature --delete-branch --force      # Delete branch and force
 ```
 
-**Options:** `--delete-branch`, `--force`, `--yes`
+**Options:** `--delete-branch`, `--force`, `--yes`, `--dry-run` / `-n`
+
+```bash
+git gtr rm feature/auth -n
+git gtr rm feature/auth feature/api --dry-run --delete-branch --force
+```
+
+`git gtr rm --dry-run` (`-n`) shows each worktree's path, branch or detached
+HEAD, tracked changes, untracked files, and lock status. It skips removal,
+branch deletion, and the `preRemove` and `postRemove` hooks. Hook approvals
+stay unchanged. An invalid target makes the command exit nonzero after it
+reports the remaining valid targets.
+
+Before reading status, the preview verifies the worktree registration and
+checks Git configuration for the target and its initialized submodules,
+including worktree-specific settings and included files. It uses the target's
+own index and disables optional index writes. The preview sets
+[`core.fsmonitor=false`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor)
+to disable filesystem monitoring on Git 2.36 and later. Older versions may
+try to run `false` as a hook, and versions before 2.26 may miss changes.
+Git can still run configured clean or process filters, which may write their
+own state. Other Git restrictions and hook failures can prevent actual removal.
+
+- Modified tracked files block removal without `--force`. A locked worktree
+  remains blocked even with GTR's single `--force`.
+- The preview shows untracked files even when `status.showUntrackedFiles=no`
+  hides them. With that setting Git can delete them without `--force`.
+  Ignored files can also be lost during removal.
+- With `--delete-branch`, the preview counts branch commits unreachable from
+  the default base selected by `new`. It checks the local remote-tracking ref
+  first, then the corresponding local branch, without fetching. Missing refs
+  or incomplete history produce an unknown count. Remote-tracking refs can
+  be stale, and squash merges or rebases can change commit identities. The
+  count alone cannot tell you whether the changes were merged.
 
 ### `git gtr mv <old> <new> [--force] [--yes]`
 
