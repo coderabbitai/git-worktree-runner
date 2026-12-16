@@ -25,6 +25,20 @@ teardown() {
   [ ! -d "$TEST_WORKTREES_DIR/empty-dir" ]
 }
 
+@test "cmd_clean keeps newline paths intact and leaves empty directories alone on dry run" {
+  local base="$TEST_WORKTREES_DIR/"$'line\nbreak'
+  git config gtr.worktrees.dir "$base"
+  mkdir -p "$base/empty" "$TEST_REPO/break/empty"
+  run cmd_clean --dry-run
+  [ "$status" -eq 0 ]
+  [ -d "$base/empty" ]
+  [ -d "$TEST_REPO/break/empty" ]
+  run cmd_clean
+  [ "$status" -eq 0 ]
+  [ ! -d "$base/empty" ]
+  [ -d "$TEST_REPO/break/empty" ]
+}
+
 @test "cmd_clean preserves non-empty directories" {
   create_test_worktree "keep-me"
   cmd_clean
@@ -202,6 +216,29 @@ teardown() {
   [ ! -d "$TEST_WORKTREES_DIR/merged-force" ]
 }
 
+@test "cmd_clean checks registered branches before the new template directory exists" {
+  create_test_worktree "before-template"
+  git config gtr.worktrees.dir '../{repo}-workspace'
+  _clean_detect_provider() { printf "github"; }
+  ensure_provider_cli() { return 0; }
+  check_branch_merged() { [ "$2" = "before-template" ]; }
+  git() {
+    case "$1 $2" in
+      "fetch origin"|"worktree prune") touch "$TEST_REPO/changed" ;;
+    esac
+    command git "$@"
+  }
+  run cmd_clean --merged --dry-run --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would remove: before-template ($TEST_WT_PATH)"* ]]
+  [ ! -e "$TEST_REPO/changed" ]
+  [ -d "$TEST_WT_PATH" ]
+  run cmd_clean --merged --yes --force
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping PR cleanup"* ]]
+  [ -d "$TEST_WT_PATH" ]
+}
+
 @test "cmd_clean --merged uses nested registered worktree path" {
   mkdir -p "$TEST_WORKTREES_DIR/jsmith"
   git -C "$TEST_REPO" worktree add "$TEST_WORKTREES_DIR/jsmith/my-feature" -b jsmith/my-feature --quiet
@@ -240,6 +277,29 @@ teardown() {
   [ "$status" -eq 0 ]
   [ ! -d "$TEST_WORKTREES_DIR/merged-to-main" ]
   [ -d "$TEST_WORKTREES_DIR/merged-to-feature" ]
+}
+
+@test "cmd_clean keeps the preview's target branch when fetch changes a shorthand ref" {
+  create_test_worktree "filter-check"
+  _clean_detect_provider() { printf "github"; }
+  ensure_provider_cli() { return 0; }
+  git() {
+    if [ "$1" = fetch ]; then
+      command git update-ref refs/remotes/team/main HEAD
+    else
+      command git "$@"
+    fi
+  }
+  check_branch_merged() {
+    [ "$(normalize_target_ref "$3")" = main ]
+  }
+  run cmd_clean --merged --to team/main --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would remove: 0, Skipped: 0"* ]]
+  run cmd_clean --merged --to team/main --yes
+  [ "$status" -eq 0 ]
+  git show-ref --verify --quiet refs/remotes/team/main
+  [ -d "$TEST_WT_PATH" ]
 }
 
 @test "cmd_clean --closed --to removes closed worktrees" {
@@ -330,6 +390,21 @@ assert_cleanup_preserves_hook_commit() {
   assert_changed_candidate_is_preserved
   [ "$(git rev-parse refs/heads/validated-tip)" != "$CLEAN_VALIDATED_TIP" ]
   [ -n "$(git config branch.validated-tip.description)" ]
+}
+
+@test "cmd_clean skips a replacement worktree at the same branch and tip after preRemove" {
+  setup_validated_tip_candidate
+  run_hooks_in() {
+    echo pre >> "$TEST_REPO/hook-order"
+    git worktree move "$TEST_WT_PATH" "$TEST_WT_PATH-original" || return 1
+    git worktree add -q --force "$TEST_WT_PATH" validated-tip || return 1
+    echo preserve > "$TEST_WT_PATH/untracked"
+  }
+
+  run cmd_clean --merged --yes --force
+  assert_changed_candidate_is_preserved
+  [ "$(cat "$TEST_WT_PATH/untracked")" = preserve ]
+  [ "$(git -C "$TEST_WT_PATH" rev-parse HEAD)" = "$CLEAN_VALIDATED_TIP" ]
 }
 
 @test "cmd_clean preserves a branch advanced by preRemove" {

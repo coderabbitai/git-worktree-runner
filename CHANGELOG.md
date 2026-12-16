@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ### Added
 
+- `gtr.worktrees.dir` accepts `{repo}` for the main repository directory name. Use `{{repo}}` to keep a literal `{repo}` ([#205](https://github.com/coderabbitai/git-worktree-runner/issues/205)).
 - `git gtr rm --dry-run` (`-n`) previews selected worktrees, local changes, locks, and optional branch deletion without running removal hooks ([#237](https://github.com/coderabbitai/git-worktree-runner/pull/237)).
 
 ### Changed
@@ -16,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ### Fixed
 
+- `git gtr clean --dry-run` leaves empty directories and registry entries intact and skips the fetch. Cleanup preserves embedded newlines in paths and rechecks checkout identity around removal hooks.
 - `git gtr trust` and the Bash, Zsh, and Fish helpers use system directories for hashing and fall back to `sha256sum` when `shasum` is missing or fails. Existing approvals remain valid with either tool ([#204](https://github.com/coderabbitai/git-worktree-runner/pull/204)).
 - `git gtr new --porcelain` reports which hooks ran or were skipped at dispatch, even if the configuration changed during creation.
 - `git gtr init` reads the cache stamp and shell helper together so concurrent upgrades cannot mix versions.

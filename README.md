@@ -446,6 +446,8 @@ git gtr clean --merged --force --yes           # Force-clean and auto-confirm
 
 **Note:** The `--merged`/`--closed` mode auto-detects your hosting provider (GitHub or GitLab) from the `origin` remote URL and requires the corresponding CLI tool (`gh` or `glab`) to be installed and authenticated. For self-hosted instances, set the provider explicitly: `git gtr config set gtr.provider gitlab`.
 
+A cleanup preview checks the registered worktrees without pruning, fetching, running removal hooks, or deleting empty directories. If you change the worktree base directory and it does not exist yet, `--dry-run` can still show PR/MR candidates. Actual PR/MR removal waits until the configured directory exists. Avoid running concurrent worktree moves or replacements during cleanup. Git removes by path, and a checkout can change after the last check.
+
 **Branch retention:** PR/MR cleanup keeps local branches, reflogs, and branch configuration, including with `--force`. Git's [expected-tip ref deletion](https://git-scm.com/docs/git-update-ref) cannot also guard against a concurrent checkout or new worktree reserving the same branch. Checking worktrees first leaves a race; using [`git branch -D`](https://git-scm.com/docs/git-branch) instead loses the expected-tip check. Cleanup therefore removes eligible worktrees and reports each retained branch. Delete retained branches separately after reviewing their tips and coordinating other Git operations. `--force` still only bypasses dirty-worktree checks; provider-tip and active-worktree protections remain in place.
 
 **Note:** `clean` also detects registry entries that are locked but whose directories no longer exist (for example, a crashed agent session that deleted its worktree directory). `git worktree prune` skips locked entries by design, so these linger and keep their branches checked out. `clean` offers to unlock and prune them; `--force` or `--yes` confirms automatically.
@@ -547,7 +549,7 @@ git gtr config set gtr.ui.color never
 
 **Adapter safety:** Generic `gtr.editor.default` and `gtr.ai.default` values must resolve to safe PATH commands. Filesystem paths such as `./tool` and shell wrapper forms such as `sh -c ...` are rejected. Override-backed adapters like `claude`, `cursor`, and `nano` may include additional flags, for example `claude --continue` or `nano -w`.
 
-**Worktree naming:** `gtr.worktrees.prefix` is a folder-name prefix, such as `dev-`, and cannot contain `/` or `\`. Set `gtr.worktrees.dir` to choose the parent directory. See [worktree settings](docs/configuration.md#worktree-settings).
+**Worktree naming** — Set `gtr.worktrees.dir` to choose the parent directory. For example, `../{repo}-workspace` puts a project named `foo` next to its `foo-workspace` directory. Use `{{repo}}` for a literal `{repo}`. The folder prefix `gtr.worktrees.prefix` accepts names such as `dev-` and cannot contain `/` or `\`. See [worktree settings](docs/configuration.md#worktree-settings).
 
 **Workspace files:** `editor.workspace` in `.gtrconfig` does not require command approval. Workspace paths from all config sources must resolve inside the selected worktree, including symlink targets; invalid paths open the folder instead. See [workspace settings](docs/configuration.md#editor-settings) for supported paths and editor trust boundaries.
 

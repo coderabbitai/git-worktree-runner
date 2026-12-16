@@ -123,7 +123,7 @@ Each directory's identity includes device, inode, and birth time with nanosecond
 ```bash
 # Base directory for worktrees
 # Default: <repo-name>-worktrees (sibling to repo)
-# Supports: absolute paths, repo-relative paths, tilde expansion
+# Supports absolute paths, repo-relative paths, tilde expansion and {repo}
 gtr.worktrees.dir = <path>
 
 # Examples:
@@ -146,7 +146,34 @@ gtr.defaultBranch = main
 gtr.defaultRemote = upstream
 ```
 
-The prefix is prepended literally to the sanitized folder name: `dev-` and
+To give every repository a sibling workspace, run
+
+```bash
+git config --global gtr.worktrees.dir '../{repo}-workspace'
+```
+
+For a main checkout at `/src/foo`, this puts new worktrees in
+`/src/foo-workspace`, even when you run `git gtr new` from a linked worktree
+or a subdirectory. Each `{repo}` in the configured path expands once to the
+main repository's directory name. You can also use it in absolute paths and
+paths such as `~/worktrees/{repo}`. The same rule applies to `GTR_WORKTREES_DIR`.
+
+If your path already contains the literal text `{repo}`, change it to
+`{{repo}}` to keep that text. Existing worktrees stay where they are.
+Without a configured directory, the default remains `<repo-name>-worktrees`.
+
+Upgrade all clients and automation sharing a checkout before enabling this
+setting. Older versions treat `{repo}` literally. Mixing versions can make the
+same folder alias select different worktrees, and older cleanup commands can
+skip worktrees. During an upgrade or rollback, use `git gtr list --ids` and
+pass the exact `path:` identifier to commands such as `git gtr rm`. Preview
+cleanup with `git gtr clean --merged --dry-run` on the upgraded client.
+The preview checks registered worktrees without fetching or pruning, even
+when the newly configured directory does not exist yet. In that case,
+actual PR cleanup still skips removal. Restore the previous concrete path
+or create the new workspace first, then preview again before removing.
+
+The prefix combines with the sanitized folder name. For example, `dev-` and
 `feature/auth` produce `dev-feature-auth`. Empty prefixes are supported. Prefixes
 containing `/` or `\` are rejected from every configuration source, including
 `.gtrconfig` and `GTR_WORKTREES_PREFIX`. Use `gtr.worktrees.dir` to select a parent

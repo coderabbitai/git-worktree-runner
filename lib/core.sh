@@ -83,7 +83,7 @@ _gitignore_ignores_dir() {
 resolve_base_dir() {
   local repo_root="$1"
   local repo_name
-  local base_dir
+  local base_dir template=""
 
   repo_name=$(basename "$repo_root")
 
@@ -94,10 +94,27 @@ resolve_base_dir() {
     # Default: <repo>-worktrees next to the repo
     base_dir="$(dirname "$repo_root")/${repo_name}-worktrees"
   else
-    # Expand literal tilde to home directory
+    # Consume only the configured text. A repository name may itself contain
+    # {repo}, ampersands or backslashes, all of which must stay literal.
+    local token='{repo}' before rest="$base_dir"
+    template="$base_dir"
+    base_dir=""
+    while before=${rest%%"$token"*} && [ "$before" != "$rest" ]; do
+      rest=${rest#*"$token"}
+      if [[ "$before" == *'{' && "$rest" == '}'* ]]; then
+        # {{repo}} represents a literal {repo}.
+        base_dir+="${before%\{}$token"
+        rest=${rest#\}}
+      else
+        base_dir+="$before$repo_name"
+      fi
+    done
+    base_dir+="$rest"
+
+    # Expand only a tilde from the template, never an inserted repo name.
     # Patterns must quote ~ to prevent bash tilde expansion in case arms
     # shellcheck disable=SC2088
-    case "$base_dir" in
+    case "$template" in
       "~/"*) base_dir="$HOME/${base_dir#"~/"}" ;;
       "~") base_dir="$HOME" ;;
     esac
@@ -107,7 +124,18 @@ resolve_base_dir() {
       # Relative path - resolve from repo root
       base_dir="$repo_root/$base_dir"
     fi
-    # Absolute paths (starting with /) are used as-is
+
+    # A template may point out of the checkout and back in. Resolve the
+    # existing ancestor before classifying a not-yet-created worktree base.
+    if [[ "$template" == *"$token"* && ! -d "$base_dir" ]]; then
+      local ancestor="$base_dir" parent
+      while [[ "$ancestor" == */* && ! -d "$ancestor" ]]; do
+        ancestor=${ancestor%/*}
+      done
+      if [ -d "$ancestor" ] && _canonicalize_path_into parent "$ancestor"; then
+        base_dir="$parent${base_dir#"$ancestor"}"
+      fi
+    fi
   fi
 
   # Canonicalize base_dir if it exists
@@ -129,9 +157,33 @@ resolve_base_dir() {
     canonical_repo_root="$repo_root"
   fi
 
+  # For a missing/../ segment, project the directory mkdir -p would reach.
+  # Only use this for the warning. An uncreated path must stay missing for clean.
+  local destination="$base_dir"
+  if [[ "$template" == *"{repo}"* && "$base_dir/" == */../* && ! -d "$base_dir" ]]; then
+    local pending="${base_dir#/}/" part
+    destination=""
+    while [ -n "$pending" ]; do
+      part=${pending%%/*}
+      pending=${pending#*/}
+      case "$part" in
+        ""|.) continue ;;
+        ..) destination=${destination%/*} ;;
+        *)
+          destination="$destination/$part"
+          if [ -L "$destination" ]; then
+            _canonicalize_path_into destination "$destination" || break
+          fi
+          ;;
+      esac
+    done
+  fi
+
   # Warn if worktree dir is inside repo (but not a sibling)
-  if [[ "$base_dir" == "$canonical_repo_root"/* ]]; then
-    local rel_path="${base_dir#"$canonical_repo_root"/}"
+  if [[ "$template" == *"{repo}"* && "$destination" -ef "$canonical_repo_root" ]]; then
+    log_warn "Worktrees will be created directly inside the main repository. Choose a separate directory or ignore each worktree folder."
+  elif [[ "$destination" == "$canonical_repo_root"/* ]]; then
+    local rel_path="${destination#"$canonical_repo_root"/}"
     # Check if .gitignore exists and whether it includes the worktree directory
     if [ -f "$canonical_repo_root/.gitignore" ]; then
       if ! _gitignore_ignores_dir "$canonical_repo_root" "$rel_path"; then

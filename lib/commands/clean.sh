@@ -199,6 +199,13 @@ _clean_report_retained_branch() {
   log_warn "Kept branch $branch (automatic deletion cannot safely exclude concurrent checkouts)"
 }
 
+# A checkout can be replaced at the same path, branch and commit. Compare
+# both its directory and its Git link across provider checks and hooks.
+_clean_checkout_identity() {
+  LC_ALL=C TZ=UTC stat -c '%d:%i:%w' "$1" "$1/.git" 2>/dev/null ||
+    LC_ALL=C stat -f '%d:%i:%.9FB' "$1" "$1/.git" 2>/dev/null
+}
+
 # Remove worktrees whose PRs/MRs match requested cleanup states (handles squash merges)
 # Usage: _clean_prs repo_root base_dir prefix yes_mode dry_run [force] [active_worktree_path] [target_ref] [merged_mode] [closed_mode]
 _clean_prs() {
@@ -223,8 +230,17 @@ _clean_prs() {
   provider=$(_clean_detect_provider) || exit 1
   ensure_provider_cli "$provider" || exit 1
 
-  log_step "Fetching from origin..."
-  git fetch origin --prune 2>/dev/null || log_warn "Could not fetch from origin"
+  # Freeze shorthand such as team/main before fetching can create or prune
+  # refs/remotes/team/main. The provider treats refs/heads/... as literal.
+  case "$target_ref" in
+    refs/heads/*|refs/remotes/*|origin/*|upstream/*) ;;
+    */*) target_ref="refs/heads/$(normalize_target_ref "$target_ref")" || return 1 ;;
+  esac
+
+  if [ "$dry_run" -eq 0 ]; then
+    log_step "Fetching from origin..."
+    git fetch origin --prune 2>/dev/null || log_warn "Could not fetch from origin"
+  fi
 
   local removed=0 skipped=0
   local main_branch
@@ -248,6 +264,13 @@ _clean_prs() {
             continue
           fi
 
+          local checkout_id current_id
+          if ! checkout_id=$(_clean_checkout_identity "$dir") || [ -z "$checkout_id" ]; then
+            log_warn "Skipping $branch (could not identify checkout)"
+            skipped=$((skipped + 1))
+            continue
+          fi
+
           # Never fall back to branch-name-only matching, even with --force.
           local branch_tip
           if ! branch_tip=$(git -C "$dir" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || \
@@ -263,6 +286,11 @@ _clean_prs() {
               log_info "[dry-run] Would remove: $branch ($dir); branch retained"
               removed=$((removed + 1))
             elif [ "$yes_mode" -eq 1 ] || prompt_yes_no "Remove worktree for '$branch' (keep branch)?"; then
+              if ! current_id=$(_clean_checkout_identity "$dir") || [ "$checkout_id" != "$current_id" ]; then
+                log_warn "Skipping $branch (checkout changed before preRemove)"
+                skipped=$((skipped + 1))
+                continue
+              fi
               log_step "Removing worktree: $branch"
 
               if ! run_hooks_in preRemove "$dir" \
@@ -286,6 +314,11 @@ _clean_prs() {
                 continue
               fi
 
+              if ! current_id=$(_clean_checkout_identity "$dir") || [ "$checkout_id" != "$current_id" ]; then
+                log_warn "Skipping $branch (checkout changed after preRemove)"
+                skipped=$((skipped + 1))
+                continue
+              fi
               if remove_worktree "$dir" "$force"; then
                 _clean_report_retained_branch "$repo_root" "$branch" "$branch_tip"
                 removed=$((removed + 1))
@@ -358,7 +391,7 @@ cmd_clean() {
   log_step "Cleaning up stale worktrees..."
 
   # Run git worktree prune
-  if git worktree prune 2>/dev/null; then
+  if [ "$dry_run" -eq 0 ] && git worktree prune 2>/dev/null; then
     log_info "Pruned stale worktree administrative files"
   fi
 
@@ -376,33 +409,32 @@ cmd_clean() {
   # offer to unlock and prune them (may live outside base_dir)
   _clean_locked_phantoms "$repo_root" "$yes_mode" "$dry_run" "$force"
 
-  if [ ! -d "$base_dir" ]; then
-    log_info "No worktrees directory to clean"
-    return 0
-  fi
-
-  # Find and remove empty directories
-  local cleaned=0
-  local empty_dirs
-  empty_dirs=$(find "$base_dir" -maxdepth 1 -type d -empty 2>/dev/null | grep -Fxv "$base_dir" || true)
-
-  if [ -n "$empty_dirs" ]; then
-    while IFS= read -r dir; do
-      if [ -n "$dir" ]; then
-        if rmdir "$dir" 2>/dev/null; then
-          cleaned=$((cleaned + 1))
-          log_info "Removed empty directory: $(basename "$dir")"
-        fi
+  # Registered worktrees may still live elsewhere after a base change.
+  # Preview them without enabling removal from a previously missing base.
+  if [ -d "$base_dir" ]; then
+    local cleaned=0 dir
+    while IFS= read -r -d '' dir; do
+      if [ "$dry_run" -eq 1 ]; then
+        log_info "Would remove empty directory: $dir"
+      elif rmdir "$dir" 2>/dev/null; then
+        cleaned=$((cleaned + 1))
+        log_info "Removed empty directory: $(basename "$dir")"
       fi
-    done <<EOF
-$empty_dirs
-EOF
-  fi
+    done < <(find "$base_dir" -mindepth 1 -maxdepth 1 -type d -empty -print0 2>/dev/null)
 
-  if [ "$cleaned" -gt 0 ]; then
-    log_info "Cleanup complete ($cleaned director$([ "$cleaned" -eq 1 ] && echo 'y' || echo 'ies') removed)"
+    if [ "$cleaned" -gt 0 ]; then
+      log_info "Cleanup complete ($cleaned director$([ "$cleaned" -eq 1 ] && echo 'y' || echo 'ies') removed)"
+    elif [ "$dry_run" -eq 0 ]; then
+      log_info "Cleanup complete (no empty directories found)"
+    fi
   else
-    log_info "Cleanup complete (no empty directories found)"
+    log_info "No worktrees directory to clean"
+    if [ "$dry_run" -eq 0 ]; then
+      if [ "$merged_mode" -eq 1 ] || [ "$closed_mode" -eq 1 ]; then
+        log_warn "Skipping PR cleanup because the configured directory is missing. Use --dry-run to inspect registered worktrees."
+      fi
+      return 0
+    fi
   fi
 
   # PR/MR cleanup mode: remove worktrees with matching PRs/MRs (handles squash merges)
