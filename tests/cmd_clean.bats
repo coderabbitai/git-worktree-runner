@@ -295,7 +295,7 @@ teardown() {
   }
   run cmd_clean --merged --to team/main --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" != *"Would remove:"* ]]
+  [[ "$output" == *"Would remove: 0, Skipped: 0"* ]]
   run cmd_clean --merged --to team/main --yes
   [ "$status" -eq 0 ]
   git show-ref --verify --quiet refs/remotes/team/main
