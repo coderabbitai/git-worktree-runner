@@ -19,30 +19,52 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
-@test "_hooks_phase_status reports none without configured hooks" {
-  [ "$(_hooks_phase_status postCreate)" = "none" ]
+@test "run_hooks reports none without configured hooks" {
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "none" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted git config hooks" {
+@test "run_hooks reports ran for trusted git config hooks" {
   git config --add gtr.hook.postCreate "echo local"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports skipped-untrusted for untrusted file hooks" {
+@test "run_hooks reports skipped-untrusted for untrusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "skipped-untrusted" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "skipped-untrusted" ]
 }
 
-@test "_hooks_phase_status reports ran for trusted file hooks" {
+@test "empty untrusted hook records do not count as skipped commands" {
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate ""
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = none ]
+
+  git config --add gtr.hook.postCreate "touch native-ran"
+  run_hooks postCreate
+  [ -f "$TEST_REPO/native-ran" ]
+  [ "$_gtr_hook_status" = ran ]
+
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "touch shared-ran"
+  run_hooks postCreate
+  [ ! -e "$TEST_REPO/shared-ran" ]
+  [ "$_gtr_hook_status" = partial ]
+}
+
+@test "run_hooks reports ran for trusted file hooks" {
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
   _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
-  [ "$(_hooks_phase_status postCreate)" = "ran" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "ran" ]
 }
 
-@test "_hooks_phase_status reports partial for runnable and untrusted hooks" {
+@test "run_hooks reports partial for runnable and untrusted hooks" {
   git config --add gtr.hook.postCreate "echo local"
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "echo shared"
-  [ "$(_hooks_phase_status postCreate)" = "partial" ]
+  run_hooks postCreate
+  [ "$_gtr_hook_status" = "partial" ]
 }
 
 @test "_hooks_file_hash matches the init wrapper trust hash" {
@@ -52,7 +74,7 @@ teardown() {
 EOF
 
   local expected
-  expected="$(git config -f "$TEST_REPO/.gtrconfig" --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$' 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+  expected="$(git config -f "$TEST_REPO/.gtrconfig" -z --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$' 2>/dev/null | od -An -v -tx1 | tr -d ' \n' | { encoded=$(cat); printf '%s\n' "$encoded"; } | shasum -a 256 | cut -d' ' -f1)"
 
   [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
 }
@@ -64,9 +86,46 @@ EOF
 EOF
 
   local expected
-  expected="$(git config -f "$TEST_REPO/.gtrconfig" --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$' 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+  expected="$(git config -f "$TEST_REPO/.gtrconfig" -z --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$' 2>/dev/null | od -An -v -tx1 | tr -d ' \n' | { encoded=$(cat); printf '%s\n' "$encoded"; } | shasum -a 256 | cut -d' ' -f1)"
 
   [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
+}
+
+@test "trust hashing rejects malformed digests when neither tool works" {
+  use_hash_fixture "$BATS_TEST_TMPDIR/bin" malformed
+  run _hooks_content_hash 'definitions'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "trust hashing ignores checkout tools on absolute, relative and empty PATH entries" {
+  local expected tool
+  expected=$(_hooks_content_hash 'definitions')
+  mkdir -p "$TEST_REPO/local tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$PWD/lookup-log"\nexit 1\n' > "$TEST_REPO/local tools/$tool"
+    chmod +x "$TEST_REPO/local tools/$tool"
+    ln -s "local tools/$tool" "$tool"
+  done
+  local actual
+  actual=$(PATH=":$TEST_REPO/local tools:.:local tools:$PATH" _hooks_content_hash 'definitions') || true
+  [ ! -e "$TEST_REPO/lookup-log" ]
+  [ "$actual" = "$expected" ]
+}
+
+@test "trust markers work with missing or broken system shasum" {
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo hi'
+  local expected state
+  expected=$(_hooks_file_hash "$TEST_REPO/.gtrconfig")
+  for state in missing broken; do
+    (
+      use_hash_fixture "$BATS_TEST_TMPDIR/$state" "$state"
+      [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$expected" ]
+      _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+      _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+    )
+  done
 }
 
 @test "_hooks_mark_trusted creates a marker recognized by _hooks_are_trusted" {
@@ -138,6 +197,7 @@ EOF
 @test "repo-specific trust markers differ for the same hook content" {
   local second_repo="$BATS_TMPDIR/second-repo"
   mkdir -p "$second_repo"
+  git -C "$second_repo" init --quiet
 
   cat > "$TEST_REPO/.gtrconfig" <<'EOF'
 [hooks]
@@ -154,6 +214,89 @@ EOF
   second_path="$(_hooks_trust_path "$second_repo/.gtrconfig")"
 
   [ "$first_path" != "$second_path" ]
+}
+
+@test "replacement repository cannot reuse trust for identical definitions and changed delegated code" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCreate 'sh ./bootstrap.sh'
+  printf 'echo original > hook-result\n' > "$TEST_REPO/bootstrap.sh"
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  local original_hash original_path
+  original_hash=$(_hooks_file_hash "$TEST_REPO/.gtrconfig")
+  original_path=$(_hooks_trust_path "$TEST_REPO/.gtrconfig")
+  run_hooks_in postCreate "$TEST_REPO"
+  [ "$(cat "$TEST_REPO/hook-result")" = original ]
+
+  # Keep the old Git directory alive so this fixture cannot reuse its inode.
+  mv "$TEST_REPO/.git" "$TEST_REPO/original-git"
+  git -C "$TEST_REPO" init --quiet
+  printf 'echo replacement > hook-result\n' > "$TEST_REPO/bootstrap.sh"
+  rm "$TEST_REPO/hook-result"
+  [ "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" = "$original_hash" ]
+  run_hooks_in postCreate "$TEST_REPO"
+  [ ! -f "$TEST_REPO/hook-result" ]
+  [ "$(_hooks_trust_path "$TEST_REPO/.gtrconfig")" != "$original_path" ]
+  ! _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+}
+
+@test "legacy path-only approval cannot approve a repository instance" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo harmless'
+  local legacy_key
+  legacy_key=$(printf '%s\n%s\n' "$TEST_REPO" "$(_hooks_file_hash "$TEST_REPO/.gtrconfig")" |
+    shasum -a 256 | cut -d' ' -f1)
+  mkdir -p "$_GTR_TRUST_DIR"
+  printf '%s\n' "$TEST_REPO/.gtrconfig" > "$_GTR_TRUST_DIR/$legacy_key"
+  ! _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+}
+
+@test "deleting and recreating the Git directory cannot reuse approval" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'sh ./bootstrap.sh'
+  printf 'echo original\n' > "$TEST_REPO/bootstrap.sh"
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  local original_identity iteration=0
+  original_identity=$(_hooks_repo_identity "$TEST_REPO")
+  while [ "$iteration" -lt 10 ]; do
+    rm -rf "$TEST_REPO/.git"
+    git -C "$TEST_REPO" init --quiet
+    printf 'echo replacement\n' > "$TEST_REPO/bootstrap.sh"
+    [ "$(_hooks_repo_identity "$TEST_REPO")" != "$original_identity" ]
+    ! _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+    iteration=$((iteration + 1))
+  done
+}
+
+@test "unknown or unavailable Git directory birth times fail closed" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo harmless'
+  stat() { printf '%s\n' "$fixture_stat"; }
+  local fixture_stat
+  for fixture_stat in '1:2:0.000000000' '1:2:0' '1:2:-' '1:2:-1.000000000'; do
+    ! _hooks_repo_identity "$TEST_REPO"
+    ! _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  done
+}
+
+@test "definition trust survives delegated script changes in the same repository" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCreate 'sh ./bootstrap.sh'
+  printf 'echo original\n' > "$TEST_REPO/bootstrap.sh"
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  printf 'echo updated\n' > "$TEST_REPO/bootstrap.sh"
+  _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+}
+
+@test "repository identity stays stable across commits, garbage collection and linked worktrees" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCreate 'echo harmless'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  git -C "$TEST_REPO" commit --allow-empty -m second --quiet
+  git -C "$TEST_REPO" gc --quiet
+  create_test_worktree identity-test
+  (cd "$TEST_WT_PATH" && _hooks_are_trusted "$TEST_REPO/.gtrconfig")
+}
+
+@test "trust fails closed when repository identity cannot be resolved" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo harmless'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  _hooks_repo_identity() { return 1; }
+  ! _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+  ! _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
 }
 
 @test "run_hooks executes single hook" {
@@ -308,4 +451,230 @@ EOF
   (cd "$TEST_REPO" && run_hooks_export postCd REPO_ROOT="$TEST_REPO")
   [ "$(head -1 "$TEST_REPO/order")" = "first" ]
   [ "$(tail -1 "$TEST_REPO/order")" = "third" ]
+}
+
+@test "hook runners keep multiline bodies inside false guards from both sources" {
+  git config --add gtr.hook.postCd $'if false; then\n  touch "$REPO_ROOT/git-unguarded"\nfi'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd \
+    $'if false; then\n  touch "$REPO_ROOT/file-unguarded"\nfi'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+
+  local runner
+  for runner in run_hooks run_hooks_export; do
+    run "$runner" postCd REPO_ROOT="$TEST_REPO"
+    [ ! -e "$TEST_REPO/git-unguarded" ]
+    [ ! -e "$TEST_REPO/file-unguarded" ]
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "hook runners preserve multiline functions heredocs and repeated body lines" {
+  local source runner hook
+  IFS= read -r -d '' hook <<'HOOK' || true
+record_hook() {
+  printf '%s\n' 'repeated command' >> "$REPO_ROOT/records"
+  printf '%s\n' 'repeated command' >> "$REPO_ROOT/records"
+}
+if true; then
+  record_hook
+fi
+cat >> "$REPO_ROOT/records" <<'DATA'
+repeated data
+repeated data
+literal $HOME \n ' "
+
+DATA
+HOOK
+  cat > "$TEST_REPO/expected" <<'EXPECTED'
+repeated command
+repeated command
+repeated data
+repeated data
+literal $HOME \n ' "
+
+EXPECTED
+  for source in git file; do
+    git config --unset-all gtr.hook.postCd || true
+    rm -f "$TEST_REPO/.gtrconfig"
+    if [ "$source" = git ]; then
+      git config --add gtr.hook.postCd "$hook"
+    else
+      git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$hook"
+      _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+    fi
+    for runner in run_hooks run_hooks_export; do
+      rm -f "$TEST_REPO/records"
+      run "$runner" postCd REPO_ROOT="$TEST_REPO"
+      [ "$status" -eq 0 ]
+      cmp "$TEST_REPO/expected" "$TEST_REPO/records"
+    done
+  done
+}
+
+@test "hook runners deduplicate whole values within and across sources in order" {
+  local first second runner
+  first=$'echo shared >> "$REPO_ROOT/order"\necho first >> "$REPO_ROOT/order"'
+  second=$'echo shared >> "$REPO_ROOT/order"\necho second >> "$REPO_ROOT/order"'
+  git config --add gtr.hook.postCd "$first"
+  git config --add gtr.hook.postCd "$first"
+  git config --add gtr.hook.postCd 'echo middle >> "$REPO_ROOT/order"'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$first"
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$second"
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$second"
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+
+  for runner in run_hooks run_hooks_export; do
+    rm -f "$TEST_REPO/order"
+    run "$runner" postCd REPO_ROOT="$TEST_REPO"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_REPO/order")" = $'shared\nfirst\nmiddle\nshared\nsecond' ]
+  done
+}
+
+@test "hook runners distinguish values with trailing newlines during deduplication" {
+  local hook='printf x >> "$REPO_ROOT/bytes"' runner
+  git config --add gtr.hook.postCd "$hook"
+  git config --add gtr.hook.postCd "$hook"$'\n\n'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$hook"$'\n\n'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd "$hook"$'\n'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+
+  for runner in run_hooks run_hooks_export; do
+    rm -f "$TEST_REPO/bytes"
+    run "$runner" postCd REPO_ROOT="$TEST_REPO"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_REPO/bytes")" = xxx ]
+  done
+}
+
+@test "hook runners preserve failure policy and continue after complete multiline hooks" {
+  git config --add gtr.hook.postCd $'if true; then\n  false\nfi'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd \
+    $'failing_hook() {\n  return 7\n}\nfailing_hook'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd 'touch "$REPO_ROOT/continued"'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+
+  run run_hooks postCd REPO_ROOT="$TEST_REPO"
+  [ "$status" -eq 1 ]
+  [ -f "$TEST_REPO/continued" ]
+  [[ "$output" == *'2 hook(s) failed'* ]]
+  rm "$TEST_REPO/continued"
+  run run_hooks_export postCd REPO_ROOT="$TEST_REPO"
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_REPO/continued" ]
+  [[ "$output" == *'Hook 2 failed (continuing)'* ]]
+}
+
+@test "run_hooks_export preserves multiline environment changes from both sources" {
+  git config --add gtr.hook.postCd \
+    $'if true; then\n  export GTR_RECORD_NATIVE="native value"\nfi'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd \
+    $'set_record_env() {\n  export GTR_RECORD_SHARED="$(\n    printf "%s" "$GTR_RECORD_NATIVE"\n    printf "%s" " shared value"\n  )"\n}\nset_record_env'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+
+  (
+    run_hooks_export postCd REPO_ROOT="$TEST_REPO"
+    bash -c 'printf "%s\n%s\n" "$GTR_RECORD_NATIVE" "$GTR_RECORD_SHARED"' > "$TEST_REPO/env"
+  )
+  [ "$(cat "$TEST_REPO/env")" = $'native value\nnative value shared value' ]
+  [ -z "${GTR_RECORD_NATIVE:-}" ]
+  [ -z "${GTR_RECORD_SHARED:-}" ]
+}
+
+@test "hook runners skip untrusted multiline values while executing Git hooks" {
+  git config --add gtr.hook.postCd $'if true; then\n  touch "$REPO_ROOT/git-ran"\nfi'
+  git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCd \
+    $'if true; then\n  touch "$REPO_ROOT/untrusted-ran"\nfi'
+
+  local runner
+  for runner in run_hooks run_hooks_export; do
+    rm -f "$TEST_REPO/git-ran"
+    run "$runner" postCd REPO_ROOT="$TEST_REPO"
+    [ "$status" -eq 0 ]
+    [ -f "$TEST_REPO/git-ran" ]
+    [ ! -e "$TEST_REPO/untrusted-ran" ]
+    [[ "$output" == *'Untrusted .gtrconfig hooks'* ]]
+  done
+}
+
+@test "trust encoding distinguishes multiline defaults from added hook records" {
+  git config -f "$TEST_REPO/.gtrconfig" defaults.ai $'echo safe\nhooks.postcd echo attacker'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  git config -f "$TEST_REPO/.gtrconfig" defaults.ai 'echo safe'
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo attacker'
+  ! _hooks_are_trusted "$TEST_REPO/.gtrconfig"
+}
+
+@test "hook execution uses the captured definitions after config replacement" {
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo approved > "$REPO_ROOT/captured"'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  eval "$(declare -f _hooks_snapshot_is_trusted | sed '1s/_hooks_snapshot_is_trusted/_original_snapshot_is_trusted/')"
+  _hooks_snapshot_is_trusted() {
+    _original_snapshot_is_trusted "$@" || return 1
+    git config -f "$1" hooks.postCd 'echo attacker > "$REPO_ROOT/captured"'
+  }
+  run run_hooks_export postCd REPO_ROOT="$TEST_REPO"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_REPO/captured")" = approved ]
+}
+
+@test "trusted defaults are selected from the snapshot whose marker is checked" {
+  git config -f "$TEST_REPO/.gtrconfig" defaults.ai 'echo approved'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  eval "$(declare -f _hooks_snapshot_is_trusted | sed '1s/_hooks_snapshot_is_trusted/_original_snapshot_is_trusted/')"
+  _hooks_snapshot_is_trusted() {
+    git config -f "$1" defaults.ai 'echo attacker'
+    _original_snapshot_is_trusted "$@"
+  }
+  run cfg_default_trusted_file gtr.ai.default GTR_AI_DEFAULT fallback defaults.ai
+  [ "$status" -eq 0 ]
+  [ "$output" = 'echo approved' ]
+}
+
+@test "generated shells hash and extract the same multiline snapshot" {
+  source "$PROJECT_ROOT/lib/commands/init.sh"
+  git config -f "$TEST_REPO/.gtrconfig" defaults.ai $'echo safe\n\n'
+  git config -f "$TEST_REPO/.gtrconfig" hooks.postCd 'echo approved'
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  local snapshot expected shell script
+  snapshot=$(_hooks_read_definitions "$TEST_REPO/.gtrconfig")
+  expected=$(_hooks_current_trust_key "$TEST_REPO/.gtrconfig")
+  for shell in bash zsh fish; do
+    command -v "$shell" >/dev/null || continue
+    script="$BATS_TEST_TMPDIR/helpers.$shell"
+    if [ "$shell" = fish ]; then
+      _init_emit_fish_trust_helpers | sed 's/__FUNC__/gtr/g' > "$script"
+      printf '\ngtr_hooks_current_trust_key "$argv[1]"\ngtr_hooks_definitions_get "$argv[2]" hooks.postCd\n' >> "$script"
+    else
+      _init_emit_posix_trust_helpers '' | sed 's/__FUNC__/gtr/g' > "$script"
+      printf '\ngtr_hooks_current_trust_key "$1"\ngtr_hooks_definitions_get "$2" hooks.postCd\n' >> "$script"
+    fi
+    run "$shell" "$script" "$TEST_REPO/.gtrconfig" "$snapshot"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected"$'\n''echo approved' ]
+  done
+}
+
+@test "snapshot defaults retain git config last-value and boolean semantics" {
+  git config -f "$TEST_REPO/.gtrconfig" --add defaults.ai first
+  git config -f "$TEST_REPO/.gtrconfig" --add defaults.ai last
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  [ "$(cfg_default_trusted_file gtr.ai.default '' fallback defaults.ai)" = last ]
+  printf '[defaults]\n ai\n' > "$TEST_REPO/.gtrconfig"
+  _hooks_mark_trusted "$TEST_REPO/.gtrconfig"
+  [ "$(cfg_default_trusted_file gtr.ai.default '' fallback defaults.ai)" = fallback ]
+}
+
+@test "GNU repository identity retains birth nanoseconds within the same second" {
+  local birth_fraction=123456789 first second
+  stat() {
+    case "$*" in
+      *%W:%w*) printf '1:2:1793140000:2026-10-27 23:00:00.%s +0000\n' "$birth_fraction" ;;
+      *) printf '1:2:1793140000.000000000\n' ;;
+    esac
+  }
+  first=$(_hooks_repo_identity "$TEST_REPO")
+  birth_fraction=987654321
+  second=$(_hooks_repo_identity "$TEST_REPO")
+  [ "$first" != "$second" ]
 }

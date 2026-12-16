@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Generate shell completion files from adapter registries and config key maps.
 # Sources of truth: _EDITOR_REGISTRY, _AI_REGISTRY (lib/adapters.sh), _CFG_KEY_MAP (lib/config.sh)
+# Bash target quoting is shared with init through lib/bash_completion.sh.
 #
 # Usage:
 #   ./scripts/generate-completions.sh          # Regenerate all completion files
@@ -86,6 +87,7 @@ CONFIG_KEYS=$(get_config_keys)
 
 # ── Generators ───────────────────────────────────────────────────────────────
 
+# Emit the Bash completion asset, including literal target matching and shell quoting.
 generate_bash() {
   cat <<'HEADER'
 #!/usr/bin/env bash
@@ -106,6 +108,18 @@ generate_bash() {
 #   Add to your ~/.bashrc:
 #     source /path/to/git-worktree-runner/completions/gtr.bash
 
+HEADER
+  sed '1d' "$SCRIPT_DIR/lib/bash_completion.sh"
+  cat <<'HEADER'
+
+# Complete local branches and target 1 using the shared context-aware quoting helper.
+_git_gtr_complete_targets() {
+  local branches
+  branches=$(git branch --no-column --format='%(refname:short)' 2>/dev/null || true)
+  _git_gtr_quote_targets "$1" "1"$'\n'"$branches"
+}
+
+# Dispatch git gtr completion using the current word and arguments from bash-completion.
 _git_gtr() {
   local cur prev words cword
   _init_completion || return
@@ -123,18 +137,19 @@ _git_gtr() {
 
   # Commands that take branch names or '1' for main repo
   case "$cmd" in
-    go|run|rm|mv|rename)
+    rm)
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=($(compgen -W "--delete-branch --force --yes --dry-run -n" -- "$cur"))
+      else
+        _git_gtr_complete_targets "$cur"
+      fi
+      ;;
+    go|run|mv|rename)
       if [ "$cword" -eq 3 ]; then
         # Complete with branch names and special ID '1' for main repo
-        local branches all_options
-        branches=$(git branch --format='%(refname:short)' 2>/dev/null || true)
-        all_options="1 $branches"
-        COMPREPLY=($(compgen -W "$all_options" -- "$cur"))
+        _git_gtr_complete_targets "$cur"
       elif [[ "$cur" == -* ]]; then
         case "$cmd" in
-          rm)
-            COMPREPLY=($(compgen -W "--delete-branch --force --yes" -- "$cur"))
-            ;;
           mv|rename)
             COMPREPLY=($(compgen -W "--force --yes" -- "$cur"))
             ;;
@@ -149,10 +164,7 @@ HEADER
   printf '        COMPREPLY=($(compgen -W "%s" -- "$cur"))\n' "$EDITORS"
   cat <<'MIDDLE1'
       else
-        local branches all_options
-        branches=$(git branch --format='%(refname:short)' 2>/dev/null || true)
-        all_options="1 $branches"
-        COMPREPLY=($(compgen -W "$all_options" -- "$cur"))
+        _git_gtr_complete_targets "$cur"
       fi
       ;;
     ai)
@@ -163,15 +175,12 @@ MIDDLE1
   printf '        COMPREPLY=($(compgen -W "%s" -- "$cur"))\n' "$AI_TOOLS"
   cat <<'MIDDLE2'
       else
-        local branches all_options
-        branches=$(git branch --format='%(refname:short)' 2>/dev/null || true)
-        all_options="1 $branches"
-        COMPREPLY=($(compgen -W "$all_options" -- "$cur"))
+        _git_gtr_complete_targets "$cur"
       fi
       ;;
     ls|list)
       if [[ "$cur" == -* ]]; then
-        COMPREPLY=($(compgen -W "--porcelain" -- "$cur"))
+        COMPREPLY=($(compgen -W "--porcelain --ids" -- "$cur"))
       fi
       ;;
     clean)
@@ -184,10 +193,7 @@ MIDDLE1
         COMPREPLY=($(compgen -W "-n --dry-run -a --all --from" -- "$cur"))
       else
         # Complete with branch names and special ID '1' for main repo
-        local branches all_options
-        branches=$(git branch --format='%(refname:short)' 2>/dev/null || true)
-        all_options="1 $branches"
-        COMPREPLY=($(compgen -W "$all_options" -- "$cur"))
+        _git_gtr_complete_targets "$cur"
       fi
       ;;
     new)
@@ -260,6 +266,7 @@ MIDDLE3
 FOOTER
 }
 
+# Emit Zsh completions with positional worktree targets and option descriptions.
 generate_zsh() {
   cat <<'HEADER'
 #compdef _git-gtr git-gtr gtr
@@ -385,7 +392,23 @@ _git-gtr() {
 
   # Early handler for `list/ls` command - add --porcelain
   if (( CURRENT >= 4 )) && [[ $words[3] == (list|ls) ]]; then
-    _arguments '--porcelain[Machine-readable output]'
+    _arguments '--porcelain[Machine-readable output]' '--ids[Machine-readable registered identities]'
+    return
+  fi
+
+  # Handle rm options and targets at every argument position.
+  if (( CURRENT >= 4 )) && [[ $words[3] == rm ]]; then
+    local state
+    _arguments \
+      '--dry-run[Preview without removing worktrees]' \
+      '-n[Preview without removing worktrees]' \
+      '--delete-branch[Delete branch]' \
+      '--force[Force removal even if worktree has uncommitted changes or untracked files]' \
+      '--yes[Non-interactive mode]' \
+      '*:target:->worktrees'
+    case "$state" in
+      worktrees) _describe 'branch names' all_options ;;
+    esac
     return
   fi
 
@@ -395,7 +418,7 @@ _git-gtr() {
   # Complete arguments to the subcommand
   elif (( CURRENT == 4 )); then
     case "$words[3]" in
-      go|run|rm|mv|rename|copy)
+      go|run|mv|rename|copy)
         _describe 'branch names' all_options
         ;;
       editor)
@@ -429,12 +452,6 @@ HEADER
 MIDDLE1
   printf "        _arguments '--ai[AI tool to use]:tool:(%s)'\n" "$AI_TOOLS"
   cat <<'MIDDLE2'
-        ;;
-      rm)
-        _arguments \
-          '--delete-branch[Delete branch]' \
-          '--force[Force removal even if worktree has uncommitted changes or untracked files]' \
-          '--yes[Non-interactive mode]'
         ;;
       mv|rename)
         _arguments \
@@ -506,6 +523,7 @@ _git-gtr "$@"
 FOOTER
 }
 
+# Emit Fish completions for git gtr commands, options and worktree targets.
 generate_fish() {
   cat <<'HEADER'
 # AUTO-GENERATED by scripts/generate-completions.sh — DO NOT EDIT MANUALLY
@@ -601,6 +619,7 @@ complete -c git -n '__fish_git_gtr_using_command pr' -s e -l editor -d 'Open in 
 complete -c git -n '__fish_git_gtr_using_command pr' -s a -l ai -d 'Start AI tool after creation'
 
 # Remove command options
+complete -c git -n '__fish_git_gtr_using_command rm' -l dry-run -s n -d 'Preview without removing worktrees'
 complete -c git -n '__fish_git_gtr_using_command rm' -l delete-branch -d 'Delete branch'
 complete -c git -n '__fish_git_gtr_using_command rm' -l force -d 'Force removal even if worktree has uncommitted changes or untracked files'
 complete -c git -n '__fish_git_gtr_using_command rm' -l yes -d 'Non-interactive mode'
@@ -618,7 +637,9 @@ complete -c git -n '__fish_git_gtr_using_command copy' -l from -d 'Source worktr
 
 # List command options
 complete -c git -n '__fish_git_gtr_using_command list' -l porcelain -d 'Machine-readable output'
+complete -c git -n '__fish_git_gtr_using_command list' -l ids -d 'Machine-readable registered identities'
 complete -c git -n '__fish_git_gtr_using_command ls' -l porcelain -d 'Machine-readable output'
+complete -c git -n '__fish_git_gtr_using_command ls' -l ids -d 'Machine-readable registered identities'
 
 # Editor command options
 HEADER

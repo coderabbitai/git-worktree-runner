@@ -104,7 +104,7 @@ cmd_editor() → resolve_target() → load_editor_adapter() → editor_open()
 
 **Special ID `1`**: Always refers to the main repository in `go`, `editor`, `ai`, `run`, etc.
 
-**`resolve_target()`** (lib/core.sh): Resolves branch names/IDs to worktree paths. Checks: special ID → current branch in main → sanitized path match → full scan. Returns TSV: `is_main\tpath\tbranch`.
+**`resolve_target()`** (lib/core.sh): Resolves targets from Git's worktree registry. Checks: special ID `1` → exact branch (main first, then conventional path) → literal registered folder alias. Sanitization never establishes branch identity; unregistered directories and `.`/`..` are rejected. Returns TSV: `is_main\tpath\tbranch`.
 
 **`resolve_base_dir()`** (lib/core.sh): Determines worktree storage location. Empty → `<repo>-worktrees` sibling; relative → from repo root; absolute → as-is; tilde → expanded.
 
@@ -116,7 +116,7 @@ cmd_editor() → resolve_target() → load_editor_adapter() → editor_open()
 
 **`init` command**: Outputs shell functions for `gtr cd <branch>` navigation. Output is cached to `~/.cache/gtr/` and auto-invalidates on version change. Users source the cache file directly in their shell rc for fast startup (see `git gtr help init`).
 
-**`clean --merged` / `clean --closed`**: Removes worktrees whose PRs/MRs are merged or closed and deletes their branches. Auto-detects GitHub (`gh`) or GitLab (`glab`) from the `origin` remote URL. Override with `gtr.provider` config for self-hosted instances. `clean` also unlocks and prunes locked registry entries whose directories no longer exist.
+**`clean --merged` / `clean --closed`**: Removes worktrees whose PRs/MRs are merged or closed, retaining local branches, reflogs, and branch config even with `--force`. Git has no combined expected-tip deletion and worktree-reservation guard; snapshot checks or a gtr-only mutex cannot protect against concurrent raw Git checkouts. Auto-detects GitHub (`gh`) or GitLab (`glab`) from the `origin` remote URL. Override with `gtr.provider` config for self-hosted instances. `clean` also unlocks and prunes locked registry entries whose directories no longer exist.
 
 **`pr <number|url|branch>`** (lib/commands/pr.sh): Creates a worktree from a GitHub pull request via `gh`. Uses `gh pr checkout --worktree` when the installed `gh` supports it, otherwise fetches `refs/pull/<n>/head` through a compatibility path.
 

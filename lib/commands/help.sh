@@ -4,6 +4,7 @@
 # Each _help_<command>() provides detailed help for a single command.
 # Dispatched by cmd_help when a command argument is provided.
 
+# Print usage, options, examples, and repository-root semantics for git gtr new.
 _help_new() {
   cat <<'EOF'
 git gtr new - Create a new worktree
@@ -14,12 +15,17 @@ Creates a new git worktree with the given branch name. The worktree folder
 is named after the branch (slashes and special chars become hyphens, e.g.,
 feature/user-auth becomes folder "feature-user-auth").
 
+For bare repositories, configuration and copied files come from the bare Git
+directory itself. The default worktree directory is its sibling <name>-worktrees.
+
 Options:
   --from <ref>        Create from a specific ref (default: default branch)
   --from-current      Create from the current branch (for parallel variants)
   --remote <name>     Remote used for default base refs (default: gtr.defaultRemote)
   --track <mode>      Branch tracking mode: auto|remote|local|none (default: auto)
                       auto: tries remote first, then local, then creates new
+                      remote: requires the remote tip and sets its upstream;
+                              existing local branches must have the same tip
   --no-copy           Skip file copying (gtr.copy.include patterns)
   --no-fetch          Skip git fetch before creating
   --no-hooks          Skip post-create hooks
@@ -88,6 +94,8 @@ Usage: git gtr editor <branch> [--editor <name>]
 
 Opens the specified worktree in your configured editor. Uses the default
 editor from gtr.editor.default config, or the --editor flag to override.
+Configured workspace files must resolve inside the worktree, including symlinks.
+Invalid workspace paths fall back to opening the worktree folder.
 
 Options:
   --editor <name>     Override the default editor for this invocation
@@ -183,13 +191,20 @@ _help_list() {
   cat <<'EOF'
 git gtr list - List all worktrees
 
-Usage: git gtr list [--porcelain]
-       git gtr ls [--porcelain]
+Usage: git gtr list [--porcelain | --ids]
+       git gtr ls [--porcelain | --ids]
 
 Shows all git worktrees for the current repository in a formatted table.
 
 Options:
   --porcelain         Machine-readable output (one worktree per line)
+  --ids               TSV: registered identity, branch, status (escaped fields)
+
+Pass the first field from --ids as a quoted target to go, rm, copy, editor,
+ai, or run. It selects that exact registered worktree, including duplicates
+and detached worktrees. Identity format: path:<absolute path>, with backslash,
+tab and newline escaped as \\, \t and \n.
+Main-repository removal is still prohibited; unregistered paths are rejected.
 
 Examples:
   git gtr list                                  # Human-readable table
@@ -203,19 +218,28 @@ git gtr rm - Remove worktree(s)
 
 Usage: git gtr rm <branch> [<branch>...] [options]
 
-Removes one or more worktrees by branch name. Runs pre-remove and
-post-remove hooks unless --force is used to override hook failures.
+Removes one or more worktrees. Real removal runs pre-remove and post-remove
+hooks. --force allows removal to continue after a pre-remove hook fails.
 
 Options:
+  --dry-run, -n       Preview paths, changes and locks without running removal hooks
   --delete-branch     Also delete the git branch after removing the worktree
   --force             Force removal even if worktree has uncommitted changes
   --yes               Skip confirmation prompts
 
 Examples:
+  git gtr rm my-feature -n --delete-branch       # Preview without removal
   git gtr rm my-feature                         # Remove worktree
   git gtr rm my-feature --delete-branch         # Remove worktree + branch
   git gtr rm feat-1 feat-2 feat-3               # Remove multiple
   git gtr rm my-feature --force --yes           # Force, no prompts
+
+With --delete-branch, the preview counts commits unreachable from the local
+default base without fetching. Missing refs or incomplete history give an
+unknown count. Squash merges, rebases and stale refs can mislead.
+--force can discard uncommitted work. Locked worktrees remain blocked.
+Ignored files and untracked files hidden by status.showUntrackedFiles=no
+can be deleted even without --force. Git status filters may run during preview.
 EOF
 }
 
@@ -352,6 +376,10 @@ Removes empty worktree directories and optionally removes worktrees whose
 PRs/MRs have been merged or closed. Auto-detects GitHub (gh) or GitLab
 (glab) from the remote URL.
 
+PR/MR cleanup keeps local branches and their metadata, even with --force,
+to protect concurrent checkouts. Review and delete retained branches
+separately after coordinating other Git operations.
+
 Also detects registry entries that are locked but whose directories no
 longer exist (git worktree prune skips locked entries) and offers to
 unlock and prune them. Confirmed automatically with --force or --yes.
@@ -413,10 +441,14 @@ Generates shell functions for enhanced features like 'gtr cd <branch>',
 current shell directory.
 Add to your shell configuration.
 
-Output is cached to ~/.cache/gtr/ for fast shell startup (~1ms vs ~60ms).
-The cache refreshes the next time 'git gtr init <shell>' runs (checks version).
-With the recommended setup below, it regenerates when the cache file is missing.
-To force-regenerate: rm -rf ~/.cache/gtr
+Output is cached under ${XDG_CACHE_HOME:-$HOME/.cache}/gtr/.
+Each invocation checks the installed version and shell integration schema,
+regenerating outdated helpers before returning them.
+New cache directories and files are private. Ownership and write permissions
+are checked through the parent path; unsafe or unavailable caches are bypassed.
+Replace older setup snippets that source a cache directly or check a hard-coded
+'init=' value, then restart your shell or run the matching setup command below.
+Upgrades to the v4 trust format require reviewing commands with 'git gtr trust'.
 
 Supported shells: bash, zsh, fish
 
@@ -424,21 +456,15 @@ Options:
   --as <name>   Set custom function name (default: gtr)
                 Useful if 'gtr' conflicts with another command (e.g., GNU tr)
 
-Setup (sources cached output directly for fast startup):
+Setup (validates the cache on each shell startup):
   # Bash (add to ~/.bashrc)
-  _gtr_init="${XDG_CACHE_HOME:-$HOME/.cache}/gtr/init-gtr.bash"
-  [[ -f "$_gtr_init" ]] && head -n 1 "$_gtr_init" | grep -q ' init=6 ' || eval "$(git gtr init bash)" || true
-  source "$_gtr_init" 2>/dev/null || true; unset _gtr_init
+  eval "$(git gtr init bash)"
 
   # Zsh (add to ~/.zshrc)
-  _gtr_init="${XDG_CACHE_HOME:-$HOME/.cache}/gtr/init-gtr.zsh"
-  [[ -f "$_gtr_init" ]] && head -n 1 "$_gtr_init" | grep -q ' init=6 ' || eval "$(git gtr init zsh)" || true
-  source "$_gtr_init" 2>/dev/null || true; unset _gtr_init
+  eval "$(git gtr init zsh)"
 
   # Fish (add to ~/.config/fish/config.fish)
-  set -l _gtr_init (test -n "$XDG_CACHE_HOME" && echo $XDG_CACHE_HOME || echo $HOME/.cache)/gtr/init-gtr.fish
-  test -f "$_gtr_init"; and head -n 1 "$_gtr_init" | string match -q '* init=6 *'; or git gtr init fish >/dev/null 2>&1
-  source "$_gtr_init" 2>/dev/null
+  git gtr init fish | source
 
   # Custom function name (avoids conflict with coreutils gtr)
   eval "$(git gtr init zsh --as gwtr)"
@@ -474,8 +500,20 @@ used until explicitly trusted.
 
 This prevents malicious contributors from injecting arbitrary shell
 commands via shared .gtrconfig files. Trust is stored per repository
-path plus executable command definitions in ~/.config/gtr/trusted/ and
-must be re-approved if those commands change.
+path, Git and object database directory identities, executable command
+definitions, and approved commit history in ~/.config/gtr/trusted/.
+Replacing either directory, switching to unrelated history, or changing
+those commands requires new approval. Older approvals require renewal.
+Normal commits and related branches retain approval. Create an initial
+commit before approving commands; missing history is not fetched.
+
+Approval includes scripts and programs invoked by these commands. Their
+contents are not hashed or pinned; review delegated code and trust its
+contributors before approving.
+
+Trust requires known filesystem birth times for both the common Git
+directory and the object database directory. If either is unavailable,
+.gtrconfig executable commands remain untrusted.
 
 Hooks and defaults from your local git config (.git/config, ~/.gitconfig)
 are always trusted since you control those files directly.
@@ -605,12 +643,13 @@ CORE COMMANDS (daily workflow):
            git gtr run feature-auth git status
            git gtr run 1 npm run build
 
-  list [--porcelain]
+  list [--porcelain | --ids]
          List all worktrees
          Aliases: ls
 
   rm <branch> [<branch>...] [options]
          Remove worktree(s) by branch name
+         --dry-run, -n: preview without removal or hooks
          --delete-branch: also delete the branch
          --force: force removal (dirty worktree)
          --yes: skip confirmation
@@ -665,6 +704,7 @@ SETUP & MAINTENANCE:
 
   clean [options]
          Remove stale/prunable worktrees and empty directories
+         PR/MR cleanup retains branches and metadata, even with --force
          --merged: also remove worktrees with merged PRs/MRs
          --closed: also remove worktrees with closed PRs/MRs
          --to <ref>: limit PR cleanup to PRs/MRs targeting <ref>
@@ -743,7 +783,7 @@ WORKFLOW EXAMPLES:
 CONFIGURATION OPTIONS:
 
   gtr.worktrees.dir        Worktrees base directory
-  gtr.worktrees.prefix     Worktree folder prefix (default: "")
+  gtr.worktrees.prefix     Folder name prefix, no / or \ (default: "")
   gtr.defaultBranch        Default branch (default: auto)
   gtr.defaultRemote        Default remote (default: origin)
   gtr.editor.default       Default editor
@@ -751,7 +791,7 @@ CONFIGURATION OPTIONS:
                            nvim, pycharm, sublime, vim, vscode, webstorm,
                            zed, none (legacy: atom)
   gtr.editor.workspace     Workspace file for VS Code/Cursor/Antigravity
-                           (relative path, auto-detects, or "none")
+                           (path inside worktree, auto-detects, or "none")
   gtr.ai.default           Default AI tool
                            Options: antigravity, aider, auggie, claude,
                            codex, copilot, cursor, gemini, opencode, none

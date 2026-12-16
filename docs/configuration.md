@@ -37,6 +37,43 @@ All configuration is stored via `git config`, making it easy to manage per-repos
 5. Environment variables
 6. Default values
 
+For the CLI, a bare repository's root is the bare Git directory itself, including
+when a command is run from one of its linked worktrees. `.gtrconfig`,
+`.worktreeinclude`, relative worktree locations, and the default copy source use
+that root, never its parent directory. The default worktree location is a sibling
+named `<bare-directory-name>-worktrees`. Files stored only in Git history are not
+copy sources; use `git gtr copy --from <worktree>` to copy from a checkout.
+
+### Configuration safety
+
+Before using native Git configuration, GTR checks that configuration files and
+their paths are owned by the current user or root and cannot be written or
+replaced by other users. The check includes local, global, system, and linked
+worktree configuration, included files, symlinks, and parent directories. It
+rejects group/other write permissions and, on macOS, write-capable ACL grants.
+Trusted-owner sticky directories such as `/tmp` are allowed when they protect
+an existing entry owned by the current user or root. Unreadable permissions or
+configuration fail closed.
+
+An unsafe source stops the command before GTR creates a worktree, honors a
+configured destination, or launches configured commands. Hook dispatch and
+generated Bash/Zsh/Fish `postCd` helpers also check the destination worktree's
+configuration. A `.gtrconfig` approval never overrides unsafe Git permissions.
+
+The error names the path that needs attention. For example, if your own
+`.git/config` is group-writable, remove group/other write access:
+
+```bash
+chmod go-w .git/config
+```
+
+Secure any reported parent directories, included files, or ACLs as well; do not
+change ownership or permissions on files you do not manage. Shared repositories
+that deliberately grant other users write access need separate private clones
+for GTR use. After upgrading, reload the documented shell setup or restart your
+shell so cached integration is regenerated; already-loaded functions retain
+their old behavior until reloaded.
+
 ---
 
 ## Team Configuration (.gtrconfig)
@@ -71,6 +108,14 @@ Create a `.gtrconfig` file in your repository root to share configuration across
 > [!IMPORTANT]
 > Hooks and editor/AI defaults from `.gtrconfig` are executable command entries. They are ignored until you review them with `git gtr trust`; changing those entries requires re-approval.
 
+Approval is bound to the repository path, the filesystem identities of its common Git directory and object database, and a commit recorded outside the repository in the approval marker. Replacing the object database requires new approval even if `.git` itself and shared history are retained. Current history must also share an ancestor with the approved commit; retaining old objects, replace refs, grafts, or a forged commit-graph cache does not establish shared history. This check uses local commit objects and never fetches missing history. Normal commits, garbage collection, related branches, and linked worktrees retain approval. Orphan histories and shallow or rewritten histories with no available common ancestor need new approval. Create an initial commit before approving commands.
+
+This is command-definition trust: scripts, dependencies, and tools invoked by approved commands are not hashed or pinned, so their contents can change within the trusted repository. Rewriting files while deliberately retaining both directory instances and shared history is indistinguishable from an update to that repository. Review delegated code and trust its contributors before approving.
+
+Command definitions are captured once for trust verification and consumption, with NUL-delimited records preserving multiline values. The version 4 trust format invalidates older approvals; review commands again with `git gtr trust` after upgrading.
+
+Each directory's identity includes device, inode, and birth time with nanosecond precision. Both the common Git directory and the object database directory require a known birth time. If the filesystem or `stat` implementation cannot provide either one, approval fails closed and `.gtrconfig` executable commands remain disabled.
+
 ---
 
 ## Worktree Settings
@@ -91,7 +136,7 @@ gtr.worktrees.dir = .worktrees
 # Home directory (tilde expansion)
 gtr.worktrees.dir = ~/worktrees/my-project
 
-# Folder prefix (default: "")
+# Folder name prefix, without / or \ (default: "")
 gtr.worktrees.prefix = dev-
 
 # Default branch (default: auto-detect)
@@ -100,6 +145,13 @@ gtr.defaultBranch = main
 # Default remote for fetches, tracking, and default base refs (default: origin)
 gtr.defaultRemote = upstream
 ```
+
+The prefix is prepended literally to the sanitized folder name: `dev-` and
+`feature/auth` produce `dev-feature-auth`. Empty prefixes are supported. Prefixes
+containing `/` or `\` are rejected from every configuration source, including
+`.gtrconfig` and `GTR_WORKTREES_PREFIX`. Use `gtr.worktrees.dir` to select a parent
+directory; for example, replace a `team/dev-` prefix with a `dev-` prefix and a
+base directory ending in `team`.
 
 > [!IMPORTANT]
 > If storing worktrees inside the repository, add the directory to `.gitignore`.
@@ -188,10 +240,24 @@ gtr.editor.workspace = project.code-workspace
 
 VS Code, Cursor, and Antigravity support `.code-workspace` files for multi-root workspaces, custom settings, and recommended extensions. When opening a worktree:
 
-1. If `gtr.editor.workspace` is set to a path, opens that file (relative to worktree root)
+1. If `gtr.editor.workspace` is set to a path, opens that file (relative to and contained within the worktree root)
 2. If set to `none`, disables workspace lookup (always opens folder)
 3. Otherwise, auto-detects any `*.code-workspace` file in the worktree root
-4. Falls back to opening the folder if no workspace file is found
+4. Falls back to opening the folder if no valid workspace file is found
+
+Workspace paths from every config source must resolve to a file inside the selected
+worktree. Nested paths, spaces, and symlinks that resolve inside the worktree are
+supported. Absolute configured paths and paths or symlinks that resolve outside
+the worktree are ignored. An invalid or missing explicit path opens the folder;
+it does not trigger auto-detection. Previously accepted outside-worktree paths
+now open the folder instead.
+
+The shared `.gtrconfig` `editor.workspace` setting is workspace data and does not
+require command approval. Selecting an editor through `.gtrconfig`
+`defaults.editor` still requires `git gtr trust`; a local/global editor default
+or an explicit `--editor` can also select the editor. Containment applies to the
+workspace file itself, not the folders or settings described inside it. The
+editor remains responsible for its own workspace trust checks.
 
 ---
 
@@ -259,6 +325,12 @@ git gtr config add gtr.copy.exclude "**/.env"
 git gtr config add gtr.copy.exclude "**/secrets.*"
 ```
 
+File exclusions match source paths relative to the repository root. A leading
+`**/` matches zero or more directory levels: `**/note.txt` excludes `note.txt`,
+`data/note.txt`, and deeper matches. A literal `note.txt` excludes only the root
+path. Other shell wildcard behavior is preserved, including `*` matching `/`
+in exclusions, so `*.txt` excludes matching files at any depth.
+
 ### Using .worktreeinclude file
 
 Alternatively, create a `.worktreeinclude` file in your repository root:
@@ -307,6 +379,8 @@ are checked directly, `*` and `?` match within the pattern's explicit depth,
 and `**` enables recursive matching when a full-tree search is intentional. For
 backward compatibility, a bare basename that has no root-level match falls back
 to a recursive search. Prefer an explicit nested path to avoid that scan.
+Trailing slashes on directory include and exclude patterns are ignored:
+`vendor/` and `vendor` both copy to `<worktree>/vendor` and use the same exclusions.
 
 ```bash
 # Exclude specific nested directories (supports glob patterns)
@@ -318,8 +392,38 @@ git gtr config add gtr.copy.excludeDirs "node_modules/.*"      # Exclude all hid
 git gtr config add gtr.copy.excludeDirs "*/.cache"             # Exclude .cache at any level
 ```
 
+File exclusions in `gtr.copy.exclude` also apply inside directories selected by
+`gtr.copy.includeDirs`, for both `git gtr new` and `git gtr copy`. They match
+repository-relative file paths using the same rules as file-pattern copying.
+For example, `*.pem` skips PEM files throughout an included directory. Files
+are skipped before copying; existing excluded files in the destination are
+left unchanged. File exclusions do not exclude directories with matching names;
+use `gtr.copy.excludeDirs` to skip a whole directory.
+
+When exclusions require selective copying, new destination directories stay
+owner-only until their contents are copied successfully. Missing ancestors of
+nested directory selections stay private until all selected directories finish.
+Their final permission bits come from the corresponding source directory,
+restricted by your umask. Existing destination directory permissions are left
+unchanged.
+
+Directory exclusions never descend through symlinks. An exclusion matching a
+symlink itself removes only the link, including when the pattern ends in `/`;
+the link target is preserved. Exclusions are skipped when the copied directory
+or one of its path components is a symlink.
+
+If directory copying fails, `git gtr new` and `git gtr pr` stop before running
+post-create hooks or automatically launching tools. The created worktree is
+left in place for inspection and cleanup.
+
+Keep copy sources, destination worktrees, and their parent directories writable
+only by trusted users. A user who can replace a worktree path or modify a copied
+tool can change what a hook executes. Hook approval covers command definitions;
+it does not pin the contents of delegated scripts or dependencies. Copy path
+checks cannot isolate execution from other users who can mutate those paths.
+
 > [!WARNING]
-> Dependency directories may contain sensitive files (credentials, tokens, cached secrets). Always use `gtr.copy.excludeDirs` to exclude sensitive subdirectories if needed.
+> Dependency directories may contain sensitive files (credentials, tokens, cached secrets). Use `gtr.copy.excludeDirs` to exclude sensitive subdirectories and `gtr.copy.exclude` to exclude files.
 
 **Use cases:**
 
@@ -369,6 +473,11 @@ git gtr config add gtr.hook.postCd "source ./vars.sh"
 - `REPO_ROOT` - Repository root path
 - `WORKTREE_PATH` - Worktree path
 - `BRANCH` - Branch name
+
+For `rm` hooks and `ai` postCd hooks, `BRANCH` is empty when the target has
+detached HEAD. The `(detached)` label shown by `list` is display text, not a
+branch identity. Shell integration's `gtr cd` hooks retain Git's `HEAD` label
+for detached HEAD.
 
 **Examples for different build tools:**
 

@@ -51,13 +51,18 @@ brew tap coderabbitai/tap
 brew install git-gtr
 ```
 
-**Install from source (macOS / Linux):**
+**Install from source (macOS / Linux / Windows Git Bash):**
 
 ```bash
 git clone https://github.com/coderabbitai/git-worktree-runner.git
 cd git-worktree-runner
 ./install.sh
 ```
+
+On Windows Git Bash, the installer prints a command to add the checkout's `bin`
+directory to `PATH`. Add it to `~/.bashrc` or `~/.bash_profile`, reload that file,
+and verify with `git gtr version`. Keep the full checkout at the same location;
+copying only `bin/git-gtr` omits the libraries it needs to start.
 
 <details>
 <summary><b>Other installation options</b></summary>
@@ -204,6 +209,12 @@ git gtr new agent-task --porcelain                                              
 - `--yes`: Non-interactive mode
 - `--porcelain`: Emit stable `key<TAB>value` records (implies `--yes`; incompatible with `--editor` and `--ai`)
 
+`--track remote` checks out the selected remote branch and sets it as the upstream.
+An existing local branch must have the same tip; its upstream is set to the selected
+remote even if it was missing or different. Ahead, behind, or diverged local branches
+are rejected without moving them, including with `--force`. Use `--track local` to
+check out the existing local tip instead.
+
 On success, `--porcelain` writes exactly three records to stdout: `path`,
 `branch`, and `hook_status`. Progress messages and hook output are written to
 stderr. If a post-create hook fails, the command exits non-zero and emits no
@@ -271,19 +282,13 @@ cd "$(git gtr go 1)"             # Navigate to main repo
 
 ```bash
 # Bash (add to ~/.bashrc)
-_gtr_init="${XDG_CACHE_HOME:-$HOME/.cache}/gtr/init-gtr.bash"
-[[ -f "$_gtr_init" ]] && head -n 1 "$_gtr_init" | grep -q ' init=6 ' || eval "$(git gtr init bash)" || true
-source "$_gtr_init" 2>/dev/null || true; unset _gtr_init
+eval "$(git gtr init bash)"
 
 # Zsh (add to ~/.zshrc)
-_gtr_init="${XDG_CACHE_HOME:-$HOME/.cache}/gtr/init-gtr.zsh"
-[[ -f "$_gtr_init" ]] && head -n 1 "$_gtr_init" | grep -q ' init=6 ' || eval "$(git gtr init zsh)" || true
-source "$_gtr_init" 2>/dev/null || true; unset _gtr_init
+eval "$(git gtr init zsh)"
 
 # Fish (add to ~/.config/fish/config.fish)
-set -l _gtr_init (test -n "$XDG_CACHE_HOME" && echo $XDG_CACHE_HOME || echo $HOME/.cache)/gtr/init-gtr.fish
-test -f "$_gtr_init"; and head -n 1 "$_gtr_init" | string match -q '* init=6 *'; or git gtr init fish >/dev/null 2>&1
-source "$_gtr_init" 2>/dev/null
+git gtr init fish | source
 
 # Then navigate with:
 gtr new my-feature --cd  # Create and land in the new worktree
@@ -293,9 +298,13 @@ gtr cd my-feature
 gtr cd 1
 ```
 
-The cache generates on first run and refreshes the next time `git gtr init <shell>` runs. To force-regenerate: `rm -rf ~/.cache/gtr`
+`git gtr init <shell>` reuses cached output only when both the installed version and shell integration schema match. Keep the invocation in your shell configuration so upgrades refresh the helpers automatically. If your existing setup sources a cache file directly or checks a hard-coded `init=` value, replace it with the setup above, then restart your shell or run the matching setup command in the current shell. Upgrades to the v4 trust format require reviewing commands again with `git gtr trust`.
+
+The cache lives under `${XDG_CACHE_HOME:-$HOME/.cache}/gtr/`. New cache directories and files are private to your user. Each invocation checks ownership and write permissions, including parent directories and any XDG symlink targets. If the location is unsafe or unavailable, `git gtr init` returns fresh shell integration without reading or updating that cache.
 
 With [fzf](https://github.com/junegunn/fzf) installed, `gtr cd` (no arguments) opens a command palette with git log preview and keybindings: `ctrl-e` editor, `ctrl-a` AI, `ctrl-d` delete, `ctrl-y` copy, `ctrl-r` refresh.
+The picker shows each worktree's branch and path, and actions apply to the selected
+registered path even when branches or detached labels repeat.
 
 > **Note:** If `gtr` conflicts with another command (e.g., GNU `tr` from coreutils), use `--as` to pick a different name:
 >
@@ -325,7 +334,40 @@ git gtr rm feature-a feature-b                     # Remove multiple
 git gtr rm my-feature --delete-branch --force      # Delete branch and force
 ```
 
-**Options:** `--delete-branch`, `--force`, `--yes`
+**Options:** `--delete-branch`, `--force`, `--yes`, `--dry-run` / `-n`
+
+```bash
+git gtr rm feature/auth -n
+git gtr rm feature/auth feature/api --dry-run --delete-branch --force
+```
+
+`git gtr rm --dry-run` (`-n`) shows each worktree's path, branch or detached
+HEAD, tracked changes, untracked files, and lock status. It skips removal,
+branch deletion, and the `preRemove` and `postRemove` hooks. Hook approvals
+stay unchanged. An invalid target makes the command exit nonzero after it
+reports the remaining valid targets.
+
+Before reading status, the preview verifies the worktree registration and
+checks Git configuration for the target and its initialized submodules,
+including worktree-specific settings and included files. It uses the target's
+own index and disables optional index writes. The preview sets
+[`core.fsmonitor=false`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor)
+to disable filesystem monitoring on Git 2.36 and later. Older versions may
+try to run `false` as a hook, and versions before 2.26 may miss changes.
+Git can still run configured clean or process filters, which may write their
+own state. Other Git restrictions and hook failures can prevent actual removal.
+
+- Modified tracked files block removal without `--force`. A locked worktree
+  remains blocked even with GTR's single `--force`.
+- The preview shows untracked files even when `status.showUntrackedFiles=no`
+  hides them. With that setting Git can delete them without `--force`.
+  Ignored files can also be lost during removal.
+- With `--delete-branch`, the preview counts branch commits unreachable from
+  the default base selected by `new`. It checks the local remote-tracking ref
+  first, then the corresponding local branch, without fetching. Missing refs
+  or incomplete history produce an unknown count. Remote-tracking refs can
+  be stale, and squash merges or rebases can change commit identities. The
+  count alone cannot tell you whether the changes were merged.
 
 ### `git gtr mv <old> <new> [--force] [--yes]`
 
@@ -359,9 +401,13 @@ git gtr copy my-feature -n -- "**/.env*"      # Dry-run preview
 - `-a, --all`: Copy to all worktrees
 - `--from <source>`: Copy from different worktree (default: main repo)
 
-### `git gtr list [--porcelain]`
+### `git gtr list [--porcelain | --ids]`
 
 List all worktrees. Use `--porcelain` for machine-readable output.
+Use `--ids` for tab-separated registered identity, branch, and status fields.
+Pass the first field as a quoted command target to select one exact worktree.
+See [registered identities](docs/advanced-usage.md#multiple-worktrees-same-branch)
+for the path escaping rules.
 
 ### `git gtr config {get|set|add|unset|list} <key> [value] [--global]`
 
@@ -391,14 +437,16 @@ git gtr clean --merged --force --yes           # Force-clean and auto-confirm
 
 **Options:**
 
-- `--merged`: Remove worktrees whose branches have merged PRs/MRs (also deletes the branch)
-- `--closed`: Remove worktrees whose branches have closed PRs/MRs (also deletes the branch)
+- `--merged`: Remove worktrees whose branches have merged PRs/MRs (keeps the branch)
+- `--closed`: Remove worktrees whose branches have closed PRs/MRs (keeps the branch)
 - `--to <ref>`: Limit PR/MR cleanup to PRs/MRs targeting the given base ref
 - `--dry-run`, `-n`: Preview changes without removing
 - `--yes`, `-y`: Non-interactive mode (skip confirmation prompts)
 - `--force`, `-f`: Force removal even if worktree has uncommitted changes or untracked files
 
 **Note:** The `--merged`/`--closed` mode auto-detects your hosting provider (GitHub or GitLab) from the `origin` remote URL and requires the corresponding CLI tool (`gh` or `glab`) to be installed and authenticated. For self-hosted instances, set the provider explicitly: `git gtr config set gtr.provider gitlab`.
+
+**Branch retention:** PR/MR cleanup keeps local branches, reflogs, and branch configuration, including with `--force`. Git's [expected-tip ref deletion](https://git-scm.com/docs/git-update-ref) cannot also guard against a concurrent checkout or new worktree reserving the same branch. Checking worktrees first leaves a race; using [`git branch -D`](https://git-scm.com/docs/git-branch) instead loses the expected-tip check. Cleanup therefore removes eligible worktrees and reports each retained branch. Delete retained branches separately after reviewing their tips and coordinating other Git operations. `--force` still only bypasses dirty-worktree checks; provider-tip and active-worktree protections remain in place.
 
 **Note:** `clean` also detects registry entries that are locked but whose directories no longer exist (for example, a crashed agent session that deleted its worktree directory). `git worktree prune` skips locked entries by design, so these linger and keep their branches checked out. `clean` offers to unlock and prune them; `--force` or `--yes` confirms automatically.
 
@@ -410,7 +458,24 @@ Review and approve executable commands defined in the repository's `.gtrconfig` 
 git gtr trust                              # Review and approve .gtrconfig commands
 ```
 
-Trust is stored per repository path plus executable command definitions and must be re-approved if hooks or editor/AI defaults change. Hooks and defaults from your local git config (`.git/config`, `~/.gitconfig`) are always trusted.
+Trust is bound to the repository path, the filesystem identities of its common Git directory and object database, executable command definitions, and shared history with an approved commit. Replacing either directory, introducing unrelated history, or changing hooks or editor/AI defaults requires approval again. Normal commits, garbage collection, and related branches retain approval. Older approvals also require renewal. See the [configuration guide](docs/configuration.md) for the full boundary.
+
+GTR verifies approvals with `shasum -a 256`, falling back to `sha256sum`. It looks for these tools only in `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` so a checkout on `PATH` cannot supply the verifier. If neither tool works there, shared commands remain untrusted.
+
+Hooks and defaults from Git configuration do not require `.gtrconfig` approval,
+but GTR first checks configuration ownership and write permissions. It refuses
+configuration files, included files, symlink targets, or parent directories that
+another OS user can modify or replace. Shared group-writable Git configuration
+must be secured before running GTR; `git gtr trust` does not bypass this check.
+See [configuration safety](docs/configuration.md#configuration-safety).
+
+Approval covers command definitions and the behavior they delegate to. It does not hash or pin scripts, dependencies, or tools: for example, approving `sh ./scripts/setup.sh` allows subsequent changes to that script within the same repository. Review delegated code and trust the repository's contributors before approving commands.
+
+Trust markers must be regular files. Both the markers and their directory must be owned by you, must not be symlinks, and must not be group-writable or world-writable. Modes such as `0775` for a directory or `0664` for a marker are rejected even if the group contains only you. Ancestor directories and config-home symlink targets must be owned by you or root and protected from replacement by other users. A group-writable or world-writable ancestor is accepted only when it has the sticky bit; the trust directory itself must still have both write bits disabled.
+
+New trust directories are created with mode `0700` and markers with mode `0600`, regardless of your umask. Unsafe existing storage is rejected without changing its permissions. For an existing trust directory you own and have verified is not a symlink, `chmod 700 "${XDG_CONFIG_HOME:-$HOME/.config}/gtr/trusted"` repairs only that directory's permissions, not its markers or parent directories. Secure writable parent directories as well. If the store contains non-regular markers (such as directories or FIFOs), or other users could have modified it, move it aside before reviewing commands again with `git gtr trust` to create fresh approvals; changing permissions alone does not validate the old markers.
+
+Trust requires known filesystem birth times for both the common Git directory and the object database directory. If `stat` cannot provide either one, `.gtrconfig` executable commands remain untrusted.
 
 ### Other Commands
 
@@ -421,6 +486,9 @@ Trust is stored per repository path plus executable command definitions and must
 ## Configuration
 
 All configuration is stored via `git config`. For team settings, create a `.gtrconfig` file in your repository root.
+
+The CLI uses the bare Git directory itself as the root for bare repositories; see
+[configuration sources](docs/configuration.md#configuration-sources) for config and copy locations.
 
 ### Quick Setup
 
@@ -478,6 +546,10 @@ git gtr config set gtr.ui.color never
 **Command trust:** Hooks and editor/AI defaults defined in `.gtrconfig` require explicit approval before they execute or select tools. Run `git gtr trust` after cloning a repository or when `.gtrconfig` command entries change. This protects against malicious command injection in shared repositories.
 
 **Adapter safety:** Generic `gtr.editor.default` and `gtr.ai.default` values must resolve to safe PATH commands. Filesystem paths such as `./tool` and shell wrapper forms such as `sh -c ...` are rejected. Override-backed adapters like `claude`, `cursor`, and `nano` may include additional flags, for example `claude --continue` or `nano -w`.
+
+**Worktree naming:** `gtr.worktrees.prefix` is a folder-name prefix, such as `dev-`, and cannot contain `/` or `\`. Set `gtr.worktrees.dir` to choose the parent directory. See [worktree settings](docs/configuration.md#worktree-settings).
+
+**Workspace files:** `editor.workspace` in `.gtrconfig` does not require command approval. Workspace paths from all config sources must resolve inside the selected worktree, including symlink targets; invalid paths open the folder instead. See [workspace settings](docs/configuration.md#editor-settings) for supported paths and editor trust boundaries.
 
 **Configuration precedence** (highest to lowest):
 

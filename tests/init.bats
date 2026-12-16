@@ -6,12 +6,13 @@ load test_helper
 setup() {
   source "$PROJECT_ROOT/lib/commands/init.sh"
   # Isolate cache to temp dir so tests don't pollute ~/.cache or each other
-  export XDG_CACHE_HOME="$BATS_TMPDIR/gtr-init-cache-$$"
+  INIT_CACHE_TEST_ROOT=$(mktemp -d "$BATS_TMPDIR/gtr-init-cache.XXXXXX")
+  export XDG_CACHE_HOME="$INIT_CACHE_TEST_ROOT/cache"
   export GTR_VERSION="test"
 }
 
 teardown() {
-  rm -rf "$BATS_TMPDIR/gtr-init-cache-$$"
+  rm -rf "$INIT_CACHE_TEST_ROOT"
 }
 
 run_generated_bash_wrapper_completion() {
@@ -63,13 +64,43 @@ COMP_WORDS=("${words[@]}")
 COMP_CWORD="$comp_cword"
 COMP_LINE="$comp_line"
 COMP_POINT="$comp_point"
-COMPREPLY=()
+COMPREPLY=(stale-reply)
 "$completion_fn"
 
-printf 'REPLY=%s\n' "${COMPREPLY[*]}"
+printf 'REPLY=%s\n' "${COMPREPLY[*]-}"
 BASH
 }
 
+# Complete a prefix against real registered worktrees in a disposable repository,
+# checking that candidate generation never executes the marker payloads.
+run_generated_bash_cd_completion() (
+  set -e
+  local wrapper_name="$1" prefix="$2" fixture branch index=0 comp_line
+  shift 2
+  fixture=$(mktemp -d)
+  trap 'rm -rf "$fixture"' EXIT
+  export PATH="$PROJECT_ROOT/bin:$PATH"
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  git init --quiet "$fixture/repo with spaces"
+  cd "$fixture/repo with spaces"
+  git symbolic-ref HEAD refs/heads/main
+  git -c user.name=Fixture -c user.email=fixture@example.test \
+    commit --allow-empty --quiet -m init
+  git branch unregistered-target
+  for branch in "$@"; do
+    git check-ref-format --branch "$branch" >/dev/null
+    index=$((index + 1))
+    git worktree add --quiet -b "$branch" "$fixture/wt-$index"
+  done
+  comp_line="$wrapper_name cd $prefix"
+  run_generated_bash_wrapper_completion "$wrapper_name" "$comp_line" 2 \
+    "${#comp_line}" "$wrapper_name" cd "$prefix"
+  # Both payloads only create a marker in this disposable repository if evaluated.
+  [ ! -e completion-dollar-marker ]
+  [ ! -e completion-backtick-marker ]
+)
+
+# Run generated Bash/Zsh postCd hooks and report their execution order.
 run_generated_post_cd_hooks() {
   local shell_name="$1"
 
@@ -95,7 +126,7 @@ trap cleanup EXIT
 git -C "$repo" init --quiet
 git -C "$repo" config user.name "Test User"
 git -C "$repo" config user.email "test@example.com"
-git -C "$repo" commit --allow-empty -m "init" --quiet
+git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
 
 git -C "$repo" config --add gtr.hook.postCd 'echo first >> "$REPO_ROOT/order"'
 git -C "$repo" config --add gtr.hook.postCd 'cat'
@@ -110,11 +141,13 @@ printf '\n'
 SCRIPT
 }
 
+# Exercise generated Fish hooks against a trusted or untrusted shared config.
 run_generated_fish_gtrconfig_post_cd_hooks() {
   local trust_state="$1"
+  local shasum_state="${2:-normal}"
   local root repo wt xdg init_file
 
-  root=$(mktemp -d)
+  root=$(cd -P "$(mktemp -d)" && pwd)
   repo="$root/repo"
   wt="$root/wt"
   xdg="$root/xdg"
@@ -123,7 +156,7 @@ run_generated_fish_gtrconfig_post_cd_hooks() {
   git init --quiet "$repo"
   git -C "$repo" config user.name "Test User"
   git -C "$repo" config user.email "test@example.com"
-  git -C "$repo" commit --allow-empty -m "init" --quiet
+  git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
   git -C "$repo" worktree add --quiet "$wt" -b feature
 
   cat > "$repo/.gtrconfig" <<'CFG'
@@ -134,8 +167,6 @@ run_generated_fish_gtrconfig_post_cd_hooks() {
   ai = codex
 CFG
 
-  cmd_init fish > "$init_file"
-
   if [ "$trust_state" = "trusted" ]; then
     (
       export XDG_CONFIG_HOME="$xdg"
@@ -145,6 +176,10 @@ CFG
     )
   fi
 
+  if [ "$shasum_state" != normal ]; then
+    use_hash_fixture "$root/bin" "$shasum_state" || return 1
+  fi
+  XDG_CACHE_HOME="$root/cache" cmd_init fish > "$init_file" || return 1
   XDG_CONFIG_HOME="$xdg" fish -c '
     source "$argv[1]"
     set -l wt "$argv[2]"
@@ -179,6 +214,133 @@ require_runtime_shell() {
   local shell_name="$1"
 
   command -v "$shell_name" >/dev/null 2>&1 || skip "$shell_name is not installed"
+}
+
+# Use real generated hooks and a harmless delegated script. Keep the definitions
+# and canonical path identical when replacing the Git directory.
+run_generated_replacement_repo_hooks() (
+  set -e
+  local shell_name="$1" fixture
+  fixture=$(mktemp -d)
+  trap 'rm -rf "$fixture"' EXIT
+  export REPO_FIXTURE="$fixture/repo with spaces"
+  export INIT_FIXTURE="$fixture/init.$shell_name"
+  export XDG_CONFIG_HOME="$fixture/config"
+  mkdir -p "$REPO_FIXTURE"
+  git -C "$REPO_FIXTURE" init --quiet
+  git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
+    -c commit.gpgsign=false commit --allow-empty --quiet -m initial
+  git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'sh "$REPO_ROOT/bootstrap.sh"'
+  printf 'echo original > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
+  source "$PROJECT_ROOT/lib/hooks.sh"
+  _hooks_mark_trusted "$REPO_FIXTURE/.gtrconfig"
+  cmd_init "$shell_name" > "$INIT_FIXTURE"
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ "$(cat "$REPO_FIXTURE/hook-result")" = original ]
+  # Verify every generated identity helper fails closed without birth times.
+  mkdir "$fixture/bin"
+  printf '#!/bin/sh\necho 1:2:0.000000000\n' > "$fixture/bin/stat"
+  chmod +x "$fixture/bin/stat"
+  if PATH="$fixture/bin:$PATH" "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_hooks_repo_identity "$REPO_FIXTURE"'; then
+    return 1
+  fi
+  mv "$REPO_FIXTURE/.git" "$fixture/original-git"
+  git -C "$REPO_FIXTURE" init --quiet
+  printf 'echo replacement > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
+  rm "$REPO_FIXTURE/hook-result"
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ ! -f "$REPO_FIXTURE/hook-result" ]
+)
+
+@test "bash generated hooks reject replacement repo with identical definitions" {
+  run run_generated_replacement_repo_hooks bash
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
+}
+
+@test "zsh generated hooks reject replacement repo with identical definitions" {
+  require_runtime_shell zsh
+  run run_generated_replacement_repo_hooks zsh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
+}
+
+@test "fish generated hooks reject replacement repo with identical definitions" {
+  require_runtime_shell fish
+  run run_generated_replacement_repo_hooks fish
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
+}
+
+# Freeze PR207's v2 approval format (2e414ca), including its original stat
+# format and line-based definition hash. Do not derive it from current helpers:
+# both the serialization and GNU birth-time representation changed in PR211.
+mark_pr207_commands_trusted() {
+  local config_file="$1" repo_root common_dir identity definitions hash key
+  repo_root=$(cd "$(dirname "$config_file")" && pwd -P)
+  common_dir=$(git -C "$repo_root" rev-parse --git-common-dir)
+  common_dir=$(cd "$repo_root" && cd "$common_dir" && pwd -P)
+  identity=$(LC_ALL=C stat -c '%d:%i:%.9W' "$common_dir" 2>/dev/null) ||
+    identity=$(LC_ALL=C stat -f '%d:%i:%.9FB' "$common_dir") || return 1
+  definitions=$(git config -f "$config_file" --get-regexp '^hooks\.|^defaults\.editor$|^defaults\.ai$')
+  hash=$(printf '%s\n' "$definitions" | shasum -a 256 | cut -d' ' -f1)
+  key=$(printf 'v2\n%s\n%s\n%s\n%s\n' "$repo_root" "$common_dir" "$identity" "$hash" |
+    shasum -a 256 | cut -d' ' -f1)
+  mkdir -p "$XDG_CONFIG_HOME/gtr/trusted"
+  printf '%s/.gtrconfig\n' "$repo_root" > "$XDG_CONFIG_HOME/gtr/trusted/$key"
+}
+
+# Verify that generated shell helpers reject v2 trust and honor fresh approval.
+run_generated_v2_trust_upgrade() (
+  set -e
+  local shell_name="$1" fixture
+  fixture=$(mktemp -d)
+  trap 'rm -rf "$fixture"' EXIT
+  export REPO_FIXTURE="$fixture/repo with spaces" INIT_FIXTURE="$fixture/init.$shell_name"
+  export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
+  git init --quiet "$REPO_FIXTURE"
+  git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
+    -c commit.gpgsign=false commit --allow-empty --quiet -m init
+  git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'sh "$REPO_ROOT/bootstrap.sh"'
+  printf 'echo original > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
+  mark_pr207_commands_trusted "$REPO_FIXTURE/.gtrconfig"
+  # Preserve the repository path, .git identity and command definition.
+  printf 'echo replacement > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
+  cmd_init "$shell_name" > "$INIT_FIXTURE"
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ ! -f "$REPO_FIXTURE/hook-result" ]
+  source "$PROJECT_ROOT/lib/hooks.sh"
+  _hooks_mark_trusted "$REPO_FIXTURE/.gtrconfig"
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ "$(cat "$REPO_FIXTURE/hook-result")" = replacement ]
+  # Current trust still approves delegated code, rather than pinning its bytes.
+  printf 'echo updated > "$REPO_ROOT/hook-result"\n' > "$REPO_FIXTURE/bootstrap.sh"
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ "$(cat "$REPO_FIXTURE/hook-result")" = updated ]
+  rm "$REPO_FIXTURE/hook-result"
+  git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'echo changed > "$REPO_ROOT/hook-result"'
+  "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ ! -f "$REPO_FIXTURE/hook-result" ]
+)
+
+@test "fresh bash helpers reject v2 approval and accept current approval" {
+  run run_generated_v2_trust_upgrade bash
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
+}
+
+@test "fresh zsh helpers reject v2 approval and accept current approval" {
+  require_runtime_shell zsh
+  run run_generated_v2_trust_upgrade zsh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
+}
+
+@test "fresh fish helpers reject v2 approval and accept current approval" {
+  require_runtime_shell fish
+  run run_generated_v2_trust_upgrade fish
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Untrusted .gtrconfig hooks skipped"* ]]
 }
 
 # ── Default function name ────────────────────────────────────────────────────
@@ -299,7 +461,63 @@ require_runtime_shell() {
 @test "bash cd completion uses native git worktree list, not gtr list" {
   run cmd_init bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *'worktrees="1 $(git worktree list --porcelain 2>/dev/null | sed -n'* ]]
+  [[ "$output" == *'worktrees="1"'*'"$(_gtr_cd_branches)"'* ]]
+}
+
+@test "bash cd completion filters ordinary branch prefixes" {
+  run run_generated_bash_cd_completion gtr feature/a feature/auth feature/api bugfix
+  [ "$status" -eq 0 ]
+  # Native Git orders by path, while the legacy fallback orders by branch.
+  [[ "$output" == "REPLY=feature/auth feature/api" || "$output" == "REPLY=feature/api feature/auth" ]]
+}
+
+@test "bash cd completion includes the main worktree alias" {
+  run run_generated_bash_cd_completion gtr 1 feature/auth
+  [ "$status" -eq 0 ]
+  [ "$output" = "REPLY=1" ]
+}
+
+@test "bash cd completion excludes branches without registered worktrees" {
+  run run_generated_bash_cd_completion gtr unregistered feature/auth
+  [ "$status" -eq 0 ]
+  [ "$output" = "REPLY=" ]
+}
+
+@test "bash cd completion keeps dollar command substitutions literal" {
+  run run_generated_bash_cd_completion gtr 'feature/$(' \
+    'feature/$(>completion-dollar-marker)' 'feature/`>completion-backtick-marker`'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'REPLY=feature/\$\(\>completion-dollar-marker\)' ]
+}
+
+@test "bash cd completion keeps backtick substitutions literal with a custom wrapper" {
+  run run_generated_bash_cd_completion gwtr 'feature/`' \
+    'feature/$(>completion-dollar-marker)' 'feature/`>completion-backtick-marker`'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'REPLY=feature/\`\>completion-backtick-marker\`' ]
+}
+
+@test "bash cd completion with an empty prefix preserves every literal candidate" {
+  run run_generated_bash_cd_completion gtr '' \
+    'feature/$(>completion-dollar-marker)' 'feature/`>completion-backtick-marker`'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'REPLY=1 main feature/\$\(\>completion-dollar-marker\) feature/\`\>completion-backtick-marker\`' ]
+}
+
+@test "bash cd completion filters prefixes already escaped by Readline" {
+  run run_generated_bash_cd_completion gwtr 'feature/\$\(\>completion-dollar-marker\)-m' \
+    'feature/$(>completion-dollar-marker)-more' 'feature/$(>completion-dollar-marker)-other'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'REPLY=feature/\$\(\>completion-dollar-marker\)-more' ]
+}
+
+@test "bash cd completion clears unmatched replies under set -e and treats prefixes literally" {
+  local prefix
+  for prefix in missing 'feature/*'; do
+    run run_generated_bash_cd_completion gtr "$prefix" feature/auth
+    [ "$status" -eq 0 ]
+    [ "$output" = "REPLY=" ]
+  done
 }
 
 @test "generated wrappers resolve .gtrconfig from the git common dir" {
@@ -333,7 +551,88 @@ require_runtime_shell() {
 @test "zsh cd completion uses native git worktree list, not gtr list" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *'worktrees=("1" ${(f)"$(git worktree list --porcelain'* ]]
+  [[ "$output" == *'worktrees=("1" ${(f)"$(_gtr_cd_branches)"})'* ]]
+}
+
+@test "generated shell hash helpers ignore checksum programs in absolute PATH entries" {
+  local root="$BATS_TEST_TMPDIR" shell_name tool expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  mkdir "$root/tools"
+  for tool in shasum sha256sum; do
+    printf '#!/bin/sh\necho called >> "$HASH_LOG"\nexit 1\n' > "$root/tools/$tool"
+    chmod +x "$root/tools/$tool"
+  done
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$root/init"
+    run env PATH="$root/tools:$PATH" HASH_LOG="$root/called" INIT_FILE="$root/init" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; printf "definitions\n" | gtr_sha256'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ]
+    [ ! -e "$root/called" ]
+  done
+}
+
+@test "Fish hash helper can use Bash installed outside the system hash directories" {
+  require_runtime_shell fish
+  local root="$BATS_TEST_TMPDIR" expected
+  expected=$(printf 'definitions\n' | shasum -a 256 | cut -d' ' -f1)
+  cmd_init fish > "$root/init"
+  mkdir "$root/tools"
+  cat > "$root/tools/bash" <<'SH'
+#!/bin/sh
+echo used > "$BASH_LOG"
+exec "$REAL_BASH" "$@"
+SH
+  chmod +x "$root/tools/bash"
+  run env PATH="$root/tools:$PATH" REAL_BASH="$(type -P bash)" BASH_LOG="$root/bash.log" \
+    fish -c 'source "$argv[1]"; printf "definitions\n" | gtr_sha256' -- "$root/init"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+  [ -f "$root/bash.log" ]
+}
+
+check_generated_hash_fallback() {
+  local shell_name="$1" root="$BATS_TEST_TMPDIR" repo xdg
+  require_runtime_shell "$shell_name"
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+  repo="$root/repo"
+  xdg="$root/xdg"
+
+  git init --quiet "$repo"
+  git -C "$repo" config user.name "Test User"
+  git -C "$repo" config user.email "test@example.com"
+  git -C "$repo" -c commit.gpgsign=false commit --allow-empty -m "init" --quiet
+  cat > "$repo/.gtrconfig" <<'CFG'
+[hooks]
+  postCd = echo hi
+CFG
+
+  (
+    export XDG_CONFIG_HOME="$xdg"
+    # shellcheck disable=SC1091
+    . "$PROJECT_ROOT/lib/hooks.sh"
+    _hooks_mark_trusted "$repo/.gtrconfig"
+  )
+
+  local state
+  for state in missing broken; do
+    use_hash_fixture "$root/$state" "$state"
+    XDG_CACHE_HOME="$root/cache-$state" cmd_init "$shell_name" > "$root/init"
+    run "$shell_name" -c '
+      compdef() { :; }
+      source "$1" && gtr_hooks_are_trusted "$2" "$3" "$(gtr_hooks_read_definitions "$2")"
+    ' _ "$root/init" "$repo/.gtrconfig" "$xdg/gtr/trusted"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "generated bash wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback bash
+}
+
+@test "generated zsh wrapper recognizes trust markers with missing or broken shasum" {
+  check_generated_hash_fallback zsh
 }
 
 @test "zsh output validates trust marker contents" {
@@ -359,7 +658,47 @@ require_runtime_shell() {
 @test "fish cd completion uses native git worktree list, not gtr list" {
   run cmd_init fish
   [ "$status" -eq 0 ]
-  [[ "$output" == *"using_subcommand cd' -a '(echo 1; git worktree list --porcelain"* ]]
+  [[ "$output" == *"using_subcommand cd' -a '(echo 1; _gtr_cd_branches)'"* ]]
+}
+
+@test "cd branch helper skips detached checkouts and ignores branch-like lines in paths" {
+  git worktree list --porcelain -z >/dev/null 2>&1 || skip "Git lacks -z"
+  local repo="$BATS_TEST_TMPDIR/repo" shell_name
+  git init -q "$repo"
+  cd "$repo"
+  git symbolic-ref HEAD refs/heads/main
+  git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit -qm init --allow-empty
+  git worktree add -q --detach "$BATS_TEST_TMPDIR/"$'linked\nbranch refs/heads/fake'
+  git worktree add -q -b feature/auth "$BATS_TEST_TMPDIR/topic"
+
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" --as gwtr > "$BATS_TEST_TMPDIR/init"
+    run env INIT_FILE="$BATS_TEST_TMPDIR/init" "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gwtr_cd_branches'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'main\nfeature/auth' ]
+  done
+}
+
+@test "cd branch helper falls back to escaped GTR records when Git lacks -z" {
+  local shell_name
+  cat > "$BATS_TEST_TMPDIR/git" <<'STUB'
+#!/bin/sh
+case "$*" in
+  'worktree list --porcelain -z') exit 129 ;;
+  'gtr list --ids') printf 'path:/repo\tmain\tok\npath:/linked\ttopic\tok\n' ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/git"
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$BATS_TEST_TMPDIR/init"
+    run env PATH="$BATS_TEST_TMPDIR:$PATH" INIT_FILE="$BATS_TEST_TMPDIR/init" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gtr_cd_branches'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'main\ntopic' ]
+  done
 }
 
 @test "fish output validates trust marker contents" {
@@ -418,6 +757,20 @@ require_runtime_shell() {
   hook_pwd_line=$(printf '%s\n' "$output" | sed -n 's/^HOOK_PWD=//p')
   [ "$pwd_line" = "$wt_line" ]
   [ "$hook_pwd_line" = "$wt_line" ]
+}
+
+@test "fish generated postCd trusts gtrconfig hooks with missing or broken shasum" {
+  require_runtime_shell fish
+  command -v sha256sum >/dev/null 2>&1 || skip "sha256sum is not installed"
+
+  local state
+  for state in missing broken; do
+    run run_generated_fish_gtrconfig_post_cd_hooks trusted "$state"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"RC=0"* ]]
+    [[ "$output" == *"HOOK_ORDER=second"* ]]
+    [[ "$output" == *"STDERR="* ]]
+  done
 }
 
 # ── new/pr --cd wrapper support ─────────────────────────────────────────────
@@ -703,39 +1056,39 @@ require_runtime_shell() {
 @test "bash fzf ctrl-d runs git gtr rm and reloads list" {
   run cmd_init bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-d:execute(git gtr rm {2} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)"* ]]
 }
 
 @test "zsh fzf ctrl-d runs git gtr rm and reloads list" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-d:execute(git gtr rm {2} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)"* ]]
 }
 
 @test "fish fzf ctrl-d runs git gtr rm and reloads list" {
   run cmd_init fish
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-d:execute(git gtr rm {2} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)"* ]]
 }
 
 # ── fzf: ctrl-y (copy) ──────────────────────────────────────────────────────
 
-@test "bash fzf ctrl-y runs git gtr copy on selected branch" {
+@test "bash fzf ctrl-y runs git gtr copy on selected identity" {
   run cmd_init bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-y:execute(git gtr copy {2} > /dev/tty 2>&1 < /dev/tty)"* ]]
+  [[ "$output" == *"ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)"* ]]
 }
 
-@test "zsh fzf ctrl-y runs git gtr copy on selected branch" {
+@test "zsh fzf ctrl-y runs git gtr copy on selected identity" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-y:execute(git gtr copy {2} > /dev/tty 2>&1 < /dev/tty)"* ]]
+  [[ "$output" == *"ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)"* ]]
 }
 
-@test "fish fzf ctrl-y runs git gtr copy on selected branch" {
+@test "fish fzf ctrl-y runs git gtr copy on selected identity" {
   run cmd_init fish
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-y:execute(git gtr copy {2} > /dev/tty 2>&1 < /dev/tty)"* ]]
+  [[ "$output" == *"ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)"* ]]
 }
 
 # ── fzf: ctrl-r (refresh) ───────────────────────────────────────────────────
@@ -743,19 +1096,19 @@ require_runtime_shell() {
 @test "bash fzf ctrl-r reloads worktree list" {
   run cmd_init bash
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-r:reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-r:reload(git gtr list --ids)"* ]]
 }
 
 @test "zsh fzf ctrl-r reloads worktree list" {
   run cmd_init zsh
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-r:reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-r:reload(git gtr list --ids)"* ]]
 }
 
 @test "fish fzf ctrl-r reloads worktree list" {
   run cmd_init fish
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ctrl-r:reload(git gtr list --porcelain)"* ]]
+  [[ "$output" == *"ctrl-r:reload(git gtr list --ids)"* ]]
 }
 
 # ── fzf: preview window ─────────────────────────────────────────────────────
@@ -764,8 +1117,8 @@ require_runtime_shell() {
   run cmd_init bash
   [ "$status" -eq 0 ]
   [[ "$output" == *"--preview="* ]]
-  [[ "$output" == *"git -C {1} log --oneline --graph --color=always"* ]]
-  [[ "$output" == *"git -C {1} status --short"* ]]
+  [[ "$output" == *"git gtr run {s1} git log --oneline --graph --color=always"* ]]
+  [[ "$output" == *"git gtr run {s1} git status --short"* ]]
   [[ "$output" == *"--preview-window=right:50%"* ]]
 }
 
@@ -773,8 +1126,8 @@ require_runtime_shell() {
   run cmd_init zsh
   [ "$status" -eq 0 ]
   [[ "$output" == *"--preview="* ]]
-  [[ "$output" == *"git -C {1} log --oneline --graph --color=always"* ]]
-  [[ "$output" == *"git -C {1} status --short"* ]]
+  [[ "$output" == *"git gtr run {s1} git log --oneline --graph --color=always"* ]]
+  [[ "$output" == *"git gtr run {s1} git status --short"* ]]
   [[ "$output" == *"--preview-window=right:50%"* ]]
 }
 
@@ -782,8 +1135,8 @@ require_runtime_shell() {
   run cmd_init fish
   [ "$status" -eq 0 ]
   [[ "$output" == *"--preview="* ]]
-  [[ "$output" == *"git -C {1} log --oneline --graph --color=always"* ]]
-  [[ "$output" == *"git -C {1} status --short"* ]]
+  [[ "$output" == *"git gtr run {s1} git log --oneline --graph --color=always"* ]]
+  [[ "$output" == *"git gtr run {s1} git status --short"* ]]
   [[ "$output" == *"--preview-window=right:50%"* ]]
 }
 
@@ -899,7 +1252,7 @@ require_runtime_shell() {
   run cmd_init bash --as myfn
   [ "$status" -eq 0 ]
   [[ "$output" == *"command git gtr"* ]]
-  [[ "$output" == *"git gtr list --porcelain"* ]]
+  [[ "$output" == *"command git gtr list --ids"* ]]
 }
 
 # ── caching (default behavior) ──────────────────────────────────────────────
@@ -950,29 +1303,75 @@ require_runtime_shell() {
   [[ "$stamp" == *"init=2"* ]]
 }
 
-@test "cache invalidates old default shell integration schema" {
+@test "init invalidates older schemas at the same CLI version" {
+  local shell_name func_name schema cache_file
   mkdir -p "$XDG_CACHE_HOME/gtr"
-  printf '%s\n%s\n' '# gtr-cache: version=test init=5 func=gtr shell=bash' old-cache > "$XDG_CACHE_HOME/gtr/init-gtr.bash"
-
-  run cmd_init bash
-
-  [ "$status" -eq 0 ]
-  [ "$output" != "old-cache" ]
-  local stamp
-  stamp="$(head -1 "$XDG_CACHE_HOME/gtr/init-gtr.bash")"
-  [[ "$stamp" == *"init=6"* ]]
+  for shell_name in bash zsh fish; do
+    for func_name in gtr gwtr; do
+      for schema in 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
+        cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
+        printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
+          "$schema" "$func_name" "$shell_name" > "$cache_file"
+        run cmd_init "$shell_name" --as "$func_name"
+        [ "$status" -eq 0 ]
+        [[ "$output" != *old-cache* ]]
+        [[ "$(head -1 "$cache_file")" == *"init=21"* ]]
+      done
+    done
+  done
 }
 
-@test "documented bash setup regenerates old schema cache" {
+# Execute the published setup itself, so docs cannot silently bypass cmd_init's
+# version/schema check. Include a future upgrade with the same schema as well.
+run_documented_init_upgrade() (
+  set -e
+  local shell_name="$1" heading="$2" source_file snippet schema version cache_file cli_version
+  export PATH="$PROJECT_ROOT/bin:$PATH"
+  export XDG_CONFIG_HOME="$XDG_CACHE_HOME/config" XDG_DATA_HOME="$XDG_CACHE_HOME/data"
+  export STALE_CACHE_MARKER="$XDG_CACHE_HOME/stale-executed"
+  cache_file="$XDG_CACHE_HOME/gtr/init-gtr.$shell_name"
   mkdir -p "$XDG_CACHE_HOME/gtr"
-  local _gtr_init="$XDG_CACHE_HOME/gtr/init-gtr.bash"
-  printf '%s\n%s\n' '# gtr-cache: version=test init=5 func=gtr shell=bash' old-cache > "$_gtr_init"
+  cli_version=$(git gtr --version)
+  cli_version="${cli_version##* }"
+  for source_file in README.md lib/commands/help.sh; do
+    snippet=$(awk -v heading="$heading" '
+      index($0, "# " heading " (add to ") { capture=1; next }
+      capture && /^[[:space:]]*$/ { exit }
+      capture { print }
+    ' "$PROJECT_ROOT/$source_file")
+    [ -n "$snippet" ]
+    # Non-interactive zsh has no completion system; the setup only registers it.
+    if [ "$shell_name" = zsh ]; then
+      snippet='compdef() { :; }'$'\n'"$snippet"
+    fi
+    for schema in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
+      version="$cli_version"
+      [ "$schema" != 21 ] || version=old-version
+      printf '# gtr-cache: version=%s init=%s func=gtr shell=%s\n' \
+        "$version" "$schema" "$shell_name" > "$cache_file"
+      printf '%s\n' 'echo stale > "$STALE_CACHE_MARKER"' >> "$cache_file"
+      "$shell_name" -c "$snippet"
+      [ ! -f "$STALE_CACHE_MARKER" ]
+      [[ "$(head -1 "$cache_file")" == *"version=$cli_version init=21 "* ]]
+    done
+  done
+)
 
-  cmd_init bash >/dev/null
+@test "documented bash setup checks installed version and schema before loading cache" {
+  run run_documented_init_upgrade bash Bash
+  [ "$status" -eq 0 ]
+}
 
-  local stamp
-  stamp="$(head -1 "$_gtr_init")"
-  [[ "$stamp" == *"init=6"* ]]
+@test "documented zsh setup checks installed version and schema before loading cache" {
+  require_runtime_shell zsh
+  run run_documented_init_upgrade zsh Zsh
+  [ "$status" -eq 0 ]
+}
+
+@test "documented fish setup checks installed version and schema before loading cache" {
+  require_runtime_shell fish
+  run run_documented_init_upgrade fish Fish
+  [ "$status" -eq 0 ]
 }
 
 @test "cache uses --as func name in cache key" {
@@ -987,5 +1386,47 @@ require_runtime_shell() {
     GTR_VERSION="9.9.9" run cmd_init "$sh"
     [ "$status" -eq 0 ]
     [ -f "$XDG_CACHE_HOME/gtr/init-gtr.${sh}" ]
+  done
+}
+
+run_generated_snapshot_replacement_hooks() (
+  set -e
+  local shell_name="$1" fixture
+  fixture=$(mktemp -d)
+  trap 'rm -rf "$fixture"' EXIT
+  export REPO_FIXTURE="$fixture/repo"
+  export INIT_FIXTURE="$fixture/init.$shell_name"
+  export XDG_CONFIG_HOME="$fixture/config"
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
+  mkdir -p "$REPO_FIXTURE" "$fixture/bin"
+  git -C "$REPO_FIXTURE" init --quiet
+  git -C "$REPO_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.test \
+    -c commit.gpgsign=false commit --allow-empty --quiet -m initial
+  git config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'echo approved > "$REPO_ROOT/result"'
+  source "$PROJECT_ROOT/lib/hooks.sh"
+  _hooks_mark_trusted "$REPO_FIXTURE/.gtrconfig"
+  cmd_init "$shell_name" > "$INIT_FIXTURE"
+  cat > "$fixture/bin/git" <<'WRAPPER'
+#!/usr/bin/env bash
+if [ "$1" = config ] && [ "${2:-}" = -z ] && [ "${4:-}" = "$REPO_FIXTURE/.gtrconfig" ]; then
+  "$REAL_GIT" "$@" > "$REPO_FIXTURE/captured"
+  "$REAL_GIT" config -f "$REPO_FIXTURE/.gtrconfig" hooks.postCd 'echo attacker > "$REPO_ROOT/result"'
+  cat "$REPO_FIXTURE/captured"
+else
+  exec "$REAL_GIT" "$@"
+fi
+WRAPPER
+  chmod +x "$fixture/bin/git"
+  PATH="$fixture/bin:$PATH" "$shell_name" -c 'source "$INIT_FIXTURE"; gtr_run_post_cd_hooks "$REPO_FIXTURE"'
+  [ "$(cat "$REPO_FIXTURE/result")" = approved ]
+)
+
+@test "generated shells execute the captured approved snapshot after pathname replacement" {
+  local shell_name
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null || continue
+    run run_generated_snapshot_replacement_hooks "$shell_name"
+    [ "$status" -eq 0 ]
   done
 }

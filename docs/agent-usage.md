@@ -33,8 +33,9 @@ Progress messages, warnings, and hook output go to stderr. `--porcelain` implies
 | `skipped-untrusted` | Only untrusted `.gtrconfig` hooks were configured, so none ran. |
 | `partial` | Trusted hooks ran, while untrusted `.gtrconfig` hooks were skipped. |
 
-A non-zero exit means creation or a post-create hook failed. No success records
-are emitted in that case.
+A non-zero exit means creation, configured copying, or a post-create hook failed.
+No success records are emitted in that case. If copying fails, the worktree may
+already exist with partially copied files; post-create hooks and tools are not started.
 
 ## Restricting side effects
 
@@ -62,6 +63,12 @@ applies without it: `.gtrconfig` hooks the user has not approved never run.
 4. Before handing off, run `git status --short --branch` in the worktree and
    report its branch, changes, and validation results.
 5. Remove the worktree only when the user explicitly asks for cleanup.
+
+List output uses `(detached)` as a display label for detached HEAD; it can also
+be a real branch name. Use `git gtr list --ids` and pass the first field's escaped
+`path:` identity to target an exact checkout, including detached or duplicate
+branch worktrees. Removing a detached checkout never deletes a branch; `mv`
+requires an attached branch.
 
 Agents should not run `git gtr trust`. Trusting committed `.gtrconfig` commands
 authorizes code execution and requires human review. Agents should also avoid
