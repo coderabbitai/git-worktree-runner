@@ -782,7 +782,7 @@ WORKFLOW EXAMPLES:
 
 CONFIGURATION OPTIONS:
 
-  gtr.worktrees.dir        Worktrees base directory
+  gtr.worktrees.dir        Base directory ({repo} expands to the main repository name)
   gtr.worktrees.prefix     Folder name prefix, no / or \ (default: "")
   gtr.defaultBranch        Default branch (default: auto)
   gtr.defaultRemote        Default remote (default: origin)

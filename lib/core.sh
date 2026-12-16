@@ -83,10 +83,26 @@ resolve_base_dir() {
     # Default: <repo>-worktrees next to the repo
     base_dir="$(dirname "$repo_root")/${repo_name}-worktrees"
   else
-    # Expand literal tilde to home directory
+    # Consume only the configured text. A repository name may itself contain
+    # {repo}, ampersands or backslashes, all of which must stay literal.
+    local template="$base_dir" token='{repo}' before rest="$base_dir"
+    base_dir=""
+    while before=${rest%%"$token"*} && [ "$before" != "$rest" ]; do
+      rest=${rest#*"$token"}
+      if [[ "$before" == *'{' && "$rest" == '}'* ]]; then
+        # {{repo}} represents a literal {repo}.
+        base_dir+="${before%\{}$token"
+        rest=${rest#\}}
+      else
+        base_dir+="$before$repo_name"
+      fi
+    done
+    base_dir+="$rest"
+
+    # Expand only a tilde from the template, never an inserted repo name.
     # Patterns must quote ~ to prevent bash tilde expansion in case arms
     # shellcheck disable=SC2088
-    case "$base_dir" in
+    case "$template" in
       "~/"*) base_dir="$HOME/${base_dir#"~/"}" ;;
       "~") base_dir="$HOME" ;;
     esac
@@ -94,7 +110,13 @@ resolve_base_dir() {
     # Check if absolute or relative
     if [ "${base_dir#/}" = "$base_dir" ]; then
       # Relative path - resolve from repo root
-      base_dir="$repo_root/$base_dir"
+      if [[ "$template" == ../*"$token"* ]]; then
+        # A new sibling does not exist yet. Avoid treating repo/../name as
+        # an in-repo directory when deciding whether to warn about ignores.
+        base_dir="${repo_root%/*}/${base_dir#../}"
+      else
+        base_dir="$repo_root/$base_dir"
+      fi
     fi
     # Absolute paths (starting with /) are used as-is
   fi

@@ -547,7 +547,7 @@ git gtr config set gtr.ui.color never
 
 **Adapter safety:** Generic `gtr.editor.default` and `gtr.ai.default` values must resolve to safe PATH commands. Filesystem paths such as `./tool` and shell wrapper forms such as `sh -c ...` are rejected. Override-backed adapters like `claude`, `cursor`, and `nano` may include additional flags, for example `claude --continue` or `nano -w`.
 
-**Worktree naming:** `gtr.worktrees.prefix` is a folder-name prefix, such as `dev-`, and cannot contain `/` or `\`. Set `gtr.worktrees.dir` to choose the parent directory. See [worktree settings](docs/configuration.md#worktree-settings).
+**Worktree naming** — Set `gtr.worktrees.dir` to choose the parent directory. For example, `../{repo}-workspace` puts a project named `foo` next to its `foo-workspace` directory. Use `{{repo}}` for a literal `{repo}`. The folder prefix `gtr.worktrees.prefix` accepts names such as `dev-` and cannot contain `/` or `\`. See [worktree settings](docs/configuration.md#worktree-settings).
 
 **Workspace files:** `editor.workspace` in `.gtrconfig` does not require command approval. Workspace paths from all config sources must resolve inside the selected worktree, including symlink targets; invalid paths open the folder instead. See [workspace settings](docs/configuration.md#editor-settings) for supported paths and editor trust boundaries.
 

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ### Added
 
+- `gtr.worktrees.dir` accepts `{repo}` for the main repository directory name. Use `{{repo}}` to keep a literal `{repo}` ([#205](https://github.com/coderabbitai/git-worktree-runner/issues/205)).
 - `git gtr rm --dry-run` (`-n`) previews selected worktrees, local changes, locks, and optional branch deletion without running removal hooks ([#237](https://github.com/coderabbitai/git-worktree-runner/pull/237)).
 
 ### Fixed
