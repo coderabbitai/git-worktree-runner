@@ -122,11 +122,16 @@ jobs:
           export PATH="$RUNNER_TEMP/git-bin:$PATH"
           [[ "$(git --version)" == "$(/usr/bin/git --version)" ]]
           [[ "$(git --exec-path)" == "$(/usr/bin/git --exec-path)" ]]
+          # Every path component incurs permission and ACL checks. Keep the
+          # fixtures under a short, private directory on the same filesystem.
+          scratch=$(mktemp -d /private/tmp/gtr.XXXXXXXX)
+          trap 'rm -rf "$scratch"' EXIT
+          export TMPDIR="$scratch"
           export GIT_CONFIG_NOSYSTEM=1
-          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gtr-global.gitconfig"
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/gtr-config"
-          export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
-          export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
+          export GIT_CONFIG_GLOBAL="$scratch/global.gitconfig"
+          export XDG_CONFIG_HOME="$scratch/config"
+          export XDG_CACHE_HOME="$scratch/cache"
+          export XDG_DATA_HOME="$scratch/data"
           : > "$GIT_CONFIG_GLOBAL"
           /bin/bash scripts/ci-tests.sh macos "$SUITE"
 
