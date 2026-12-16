@@ -104,6 +104,8 @@ jobs:
           source "$RUNNER_TEMP/gtr-init.bash"
 
       - name: Install BATS and Fish for integration tests
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install bats-core fish
 
       - name: Run test shard with system Bash
@@ -113,6 +115,13 @@ jobs:
         run: |
           # Keep BATS and CLI shebangs on Bash 3.2, even when Homebrew has Bash.
           export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+          # Resolve Apple's Git once instead of launching the Xcode shim for
+          # every Git command. Leave all other system tools on the same PATH.
+          mkdir -p "$RUNNER_TEMP/git-bin"
+          ln -s "$(xcrun --find git)" "$RUNNER_TEMP/git-bin/git"
+          export PATH="$RUNNER_TEMP/git-bin:$PATH"
+          [[ "$(git --version)" == "$(/usr/bin/git --version)" ]]
+          [[ "$(git --exec-path)" == "$(/usr/bin/git --exec-path)" ]]
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gtr-global.gitconfig"
           export XDG_CONFIG_HOME="$RUNNER_TEMP/gtr-config"

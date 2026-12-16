@@ -261,7 +261,7 @@ assert_literal_branch_completions() {
   run python3 "$PROJECT_ROOT/tests/bash_completion_pty.py" "$PROJECT_ROOT" "$BASH"
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"interactive completion checks passed"* ]]
+  [[ "$output" == "1378 interactive completion checks passed" ]]
 }
 
 @test "Bash rm completes branch names literally after a preview flag" {
@@ -326,7 +326,7 @@ assert_literal_branch_completions() {
   run python3 "$PROJECT_ROOT/tests/bash_completion_pty.py" "$PROJECT_ROOT" "$BASH" wrapper-only
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"interactive completion checks passed"* ]]
+  [[ "$output" == "106 interactive completion checks passed" ]]
 }
 
 @test "bash Readline preserves backslashes in candidates from tab-containing worktree paths" {
@@ -336,5 +336,5 @@ assert_literal_branch_completions() {
   run python3 "$PROJECT_ROOT/tests/bash_completion_pty.py" "$PROJECT_ROOT" "$BASH" path-candidates
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"140 interactive completion checks passed"* ]]
+  [[ "$output" == "140 interactive completion checks passed" ]]
 }

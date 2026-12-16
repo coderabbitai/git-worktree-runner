@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the generated completion with Readline, including C-locale quoted input."""
 
+from concurrent.futures import ProcessPoolExecutor
 import os
 from pathlib import Path
 import pty
@@ -66,8 +67,6 @@ def main():
         init_files.append(init)
     bindir = state / "bin"
     bindir.mkdir()
-    capture = state / "argv"
-    capture_cwd = state / "cwd"
     # This matrix never changes the registry. Snapshot the real porcelain output
     # once; the init BATS tests also exercise live filtering of registered targets.
     targets = state / "targets.tsv"
@@ -86,8 +85,7 @@ def main():
                     '# Path fragments are not valid targets; capture them then reject.\n'
                     'if [ "$GTR_TEST_RESOLVE_CD" = reject ]; then exit 1; fi\n')
     stub.chmod(0o755)
-    env.update(PATH=str(bindir) + os.pathsep + env["PATH"], CAPTURE_PATH=str(capture),
-               GTR_TEST_TARGETS=str(targets))
+    env.update(PATH=str(bindir) + os.pathsep + env["PATH"], GTR_TEST_TARGETS=str(targets))
 
     setup = state / "setup.bash"
     # The optional paths let manual checks use the real installed completion libraries.
@@ -116,6 +114,24 @@ def main():
             lines.append(f'{helper}() {{ cut -f2 "$GTR_TEST_TARGETS"; }}')
     setup.write_text("\n".join(lines) + "\n")
 
+    # Each invocation has its own interactive Bash and capture files. The
+    # repository, registered worktrees and generated setup are read-only here.
+    invocations = ("gtr", "worktrees") if wrapper_only else ("git gtr", "gtr", "worktrees")
+    with ProcessPoolExecutor(max_workers=len(invocations)) as pool:
+        results = [pool.submit(check_invocation, name, shell, env, setup, branches,
+                               destinations, mode) for name in invocations]
+        checks = sum(result.result() for result in results)
+    print(f"{checks} interactive completion checks passed")
+
+
+def check_invocation(invocation, shell, env, setup, branches, destinations, mode):
+    """Run all commands and quoting cases for one invocation in a real PTY."""
+    repo = destinations["1"]
+    path_candidates = mode == "path-candidates"
+    wrapper_only = mode != "all"
+    capture = setup.parent / f"argv-{invocation}"
+    capture_cwd = setup.parent / f"cwd-{invocation}"
+    env = dict(env, CAPTURE_PATH=str(capture))
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(shell, [shell, "--noprofile", "--norc", "-i"], env)
@@ -136,9 +152,8 @@ def main():
         read_prompt()
         os.write(fd, ("source " + shlex.quote(str(setup)) + "\n").encode())
         read_prompt()
-        invocations = ("gtr", "worktrees") if wrapper_only else ("git gtr", "gtr", "worktrees")
         option_modes = ("-s", "-u") if path_candidates else (None,)
-        for option, invocation in ((option, name) for option in option_modes for name in invocations):
+        for option in option_modes:
             if option:
                 # Bash 3.2 has no patsub_replacement; exercise both settings on 5.x.
                 os.write(fd, ("shopt " + option + " patsub_replacement 2>/dev/null || true\n").encode())
@@ -176,7 +191,7 @@ def main():
                             read_prompt()
                             assert capture_cwd.read_text().rstrip("\n") == str(destinations[branch]), transcript
                         checks += 1
-        print(f"{checks} interactive completion checks passed")
+        return checks
     finally:
         try:
             os.kill(pid, signal.SIGKILL)
