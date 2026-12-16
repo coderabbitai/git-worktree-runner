@@ -77,6 +77,7 @@ def main():
     # Use real registered targets for cd completion and resolution. Other commands
     # only capture argv, so the destructive siblings never modify these worktrees.
     stub.write_text('#!/bin/bash\n'
+                    'if [ "$1" = list ] && [ "$2" = --ids ]; then exec "$GTR_DIR/bin/git-gtr" "$@"; fi\n'
                     'if [ "$1" = list ]; then cat "$GTR_TEST_TARGETS"; exit; fi\n'
                     'printf "%s\\0" "$@" > "$CAPTURE_PATH"\n'
                     'if [ "$1" = go ] && [ "$GTR_TEST_RESOLVE_CD" = 1 ]; then\n'
@@ -102,6 +103,17 @@ def main():
             lines.append('_init_completion() { words=("${COMP_WORDS[@]}"); cword=$COMP_CWORD; '
                          'cur=${words[cword]}; prev=${words[cword-1]}; COMPREPLY=(); }')
     lines += ["source " + shlex.quote(str(init)) for init in init_files]
+    if path_candidates:
+        # Real discovery must offer only branches, never tab-separated path
+        # fragments. Then inject the legacy candidates directly to keep all
+        # 140 adversarial Readline quoting checks independent of discovery.
+        for wrapper, init in zip(("gtr", "worktrees"), init_files):
+            helper = f"_{wrapper}_cd_branches"
+            output = subprocess.check_output(
+                [shell, "-c", f'source "$1"; {helper}', "_", str(init)], env=env, text=True)
+            assert sorted(output.splitlines()) == sorted(["main"] + [
+                f"path-target-{i}" for i in range(len(registered))]), output
+            lines.append(f'{helper}() {{ cut -f2 "$GTR_TEST_TARGETS"; }}')
     setup.write_text("\n".join(lines) + "\n")
 
     pid, fd = pty.fork()

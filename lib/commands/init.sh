@@ -537,9 +537,10 @@ FISH
 # -z falls back to GTR's escaped path records. Fish uses the same loop in Bash.
 _init_emit_cd_branches() {
   if [ "$1" = fish ]; then
-    printf "function ___FUNC___cd_branches\n  command bash -c '\n"
+    printf "function ___FUNC___cd_branches\n  __FUNC___check_git_config 2>/dev/null; or return 1\n  command bash -c '\n"
   else
     echo '___FUNC___cd_branches() ('
+    echo '  __FUNC___check_git_config 2>/dev/null || return 1'
   fi
   cat <<'BRANCHES'
   set -o pipefail

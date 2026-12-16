@@ -680,6 +680,25 @@ CFG
   done
 }
 
+@test "cd branch helper rejects writable config before listing worktrees" {
+  local shell_name
+  git init -q "$BATS_TEST_TMPDIR/repo"
+  cd "$BATS_TEST_TMPDIR/repo"
+  chmod 0666 .git/config
+  for shell_name in bash zsh fish; do
+    command -v "$shell_name" >/dev/null 2>&1 || continue
+    cmd_init "$shell_name" > "$BATS_TEST_TMPDIR/init"
+    run env INIT_FILE="$BATS_TEST_TMPDIR/init" GIT_TRACE="$BATS_TEST_TMPDIR/trace" \
+      "$shell_name" -c 'source "$INIT_FILE" 2>/dev/null; _gtr_cd_branches'
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+    [ -s "$BATS_TEST_TMPDIR/trace" ]
+    if grep -E 'git (worktree list|gtr list)' "$BATS_TEST_TMPDIR/trace"; then
+      return 1
+    fi
+  done
+}
+
 @test "cd branch helper falls back to escaped GTR records when Git lacks -z" {
   local shell_name
   cat > "$BATS_TEST_TMPDIR/git" <<'STUB'
@@ -687,9 +706,11 @@ CFG
 case "$*" in
   'worktree list --porcelain -z') exit 129 ;;
   'gtr list --ids') printf 'path:/repo\tmain\tok\npath:/linked\ttopic\tok\n' ;;
-  *) exit 1 ;;
+  *) exec "$REAL_GIT" "$@" ;;
 esac
 STUB
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
   chmod +x "$BATS_TEST_TMPDIR/git"
   for shell_name in bash zsh fish; do
     command -v "$shell_name" >/dev/null 2>&1 || continue
