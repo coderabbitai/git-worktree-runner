@@ -165,7 +165,8 @@ Both platforms run every test. [The suite selector](scripts/ci-tests.sh) groups
 files by runtime and uses BATS tags to split the longest files on macOS Bash 3.2.
 List groups with `bash scripts/ci-tests.sh macos --list` or reproduce a group
 with `bash scripts/ci-tests.sh macos navigation`. New test files default to the
-matching group or `other`.
+matching group or `other`. CI runs up to three cases per file at once. Use
+`$BATS_TEST_TMPDIR` for files written by a test, including any global Git config.
 New pushes to a PR cancel its older runs. Changes confined to Markdown files under
 `docs/`, the changelog, contributing guide, or code of conduct skip CI. Changes to
 `README.md` run the tests because they exercise its shell setup examples.

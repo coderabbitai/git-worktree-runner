@@ -4,7 +4,7 @@ load test_helper
 
 setup() {
   setup_integration_repo
-  export XDG_CONFIG_HOME="$BATS_TMPDIR/gtr-trust-config-$$"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/gtr-trust-config"
   source_gtr_commands
 }
 
@@ -37,7 +37,7 @@ EOF
   prompt_yes_no() { return 0; }
   _hooks_write_trust_marker() { return 1; }
 
-  local output_file="$BATS_TMPDIR/cmd-trust-failure.out"
+  local output_file="$BATS_TEST_TMPDIR/cmd-trust-failure.out"
   local rc=0
   if cmd_trust >"$output_file" 2>&1; then
     rc=0
@@ -66,7 +66,7 @@ EOF
     return 0
   }
 
-  local output_file="$BATS_TMPDIR/cmd-trust-changed.out"
+  local output_file="$BATS_TEST_TMPDIR/cmd-trust-changed.out"
   local rc=0
   if cmd_trust >"$output_file" 2>&1; then
     rc=0

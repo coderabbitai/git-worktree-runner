@@ -6,7 +6,8 @@ set -euo pipefail
 platform=${1:?expected macos or linux}
 suite=${2:?expected --list or a suite name}
 files=()
-options=()
+# Overlap cases within a file, keeping the files themselves sequential.
+options=(--jobs 3 --no-parallelize-across-files)
 
 # Keep matrix discovery and file selection on the same code path. Only
 # single-file suites use tag filters, always paired with their complement.
@@ -16,7 +17,7 @@ assign() {
   elif [[ "$suite" == "$1" ]]; then
     files+=("$file")
     if [[ -n "${2:-}" ]]; then
-      options=(--filter-tags "$2")
+      options+=(--filter-tags "$2")
     fi
   fi
 }
@@ -26,10 +27,8 @@ select_suites() {
   for file in tests/*.bats; do
     # Linux is faster per test and can run whole files in larger groups.
     case "$platform:$file" in
-      linux:tests/init.bats|linux:tests/trust_history.bats) assign init ;;
-      linux:tests/completion.bats|linux:tests/trust_storage.bats) assign completion ;;
-      linux:tests/cmd_remove*|linux:tests/cmd_rename*|linux:tests/*copy*|linux:tests/core_*|linux:tests/sparse.bats) assign worktrees ;;
-      linux:tests/cmd_*) assign commands ;;
+      linux:tests/init*|linux:tests/completion.bats|linux:tests/trust_*) assign shell ;;
+      linux:tests/cmd_*|linux:tests/copy_*) assign commands ;;
       linux:*) assign other ;;
 
       macos:tests/init.bats)
@@ -42,17 +41,11 @@ select_suites() {
         assign completion '!readline-quoting'
         assign readline readline-quoting
         ;;
-      macos:tests/trust_storage.bats)
-        assign storage '!macos-acl'
-        assign acl macos-acl
-        ;;
-      macos:tests/cmd_clean.bats) assign clean ;;
-      macos:tests/cmd_create*) assign create ;;
-      macos:tests/cmd_remove*|macos:tests/cmd_rename*) assign remove ;;
-      macos:tests/*copy*) assign copy ;;
-      macos:tests/cmd_*) assign commands ;;
+      macos:tests/trust_storage.bats) assign storage ;;
+      macos:tests/cmd_clean.bats|macos:tests/cmd_create*) assign lifecycle ;;
+      macos:tests/hooks.bats|macos:tests/cmd_remove*|macos:tests/cmd_rename*) assign removal-and-hooks ;;
+      macos:tests/cmd_*|macos:tests/copy_*) assign commands ;;
       macos:tests/trust_*) assign trust ;;
-      macos:tests/hooks.bats) assign hooks ;;
       macos:tests/integration_*|macos:tests/init_*|macos:tests/workspace.bats) assign integration ;;
       macos:tests/core_*|macos:tests/sparse.bats|macos:tests/bare_*) assign core ;;
       macos:*) assign other ;;
@@ -69,15 +62,5 @@ else
     echo "No test files for $platform/$suite" >&2
     exit 1
   fi
-  # Only overlap tests with independent fixtures. Keep files sequential so
-  # suites that write global Git settings cannot affect other files.
-  if [[ "$platform" == macos ]]; then
-    case "$suite" in
-      init|navigation|documented-setup|integration|hooks|remove|storage|trust|core)
-        options+=(--jobs 3 --no-parallelize-across-files)
-        ;;
-    esac
-  fi
-  # Bash 3.2 treats an empty array as unset under nounset.
-  bats ${options[@]+"${options[@]}"} "${files[@]}"
+  bats "${options[@]}" "${files[@]}"
 fi

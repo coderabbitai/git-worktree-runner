@@ -4,6 +4,8 @@
 load test_helper
 
 setup() {
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/global.gitconfig"
+  : > "$GIT_CONFIG_GLOBAL"
   setup_integration_repo
   source_gtr_commands
 }

@@ -5,8 +5,10 @@ load test_helper
 load next_steps_helper
 
 setup() {
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/global.gitconfig"
+  : > "$GIT_CONFIG_GLOBAL"
   setup_integration_repo
-  export XDG_CONFIG_HOME="$BATS_TMPDIR/gtr-create-config-$$"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/gtr-create-config"
   source_gtr_commands
 }
 
@@ -215,7 +217,7 @@ _cmd_create_capture_stdout() {
 }
 
 @test "cmd_create --porcelain emits only stable records and implies --yes" {
-  local stderr_file="$BATS_TMPDIR/create-porcelain-stderr-$$"
+  local stderr_file="$BATS_TEST_TMPDIR/create-porcelain-stderr"
   local result expected_path
   result=$(cmd_create machine-feature --from HEAD --no-fetch --porcelain 2>"$stderr_file")
   expected_path=$(canonicalize_path "$TEST_WORKTREES_DIR/machine-feature")
@@ -226,7 +228,7 @@ _cmd_create_capture_stdout() {
 }
 
 @test "cmd_create --porcelain keeps hook stdout off the record stream" {
-  local stderr_file="$BATS_TMPDIR/create-hook-stderr-$$"
+  local stderr_file="$BATS_TEST_TMPDIR/create-hook-stderr"
   local result expected_path
   git config --add gtr.hook.postCreate "echo hook-noise"
 
@@ -238,7 +240,7 @@ _cmd_create_capture_stdout() {
 }
 
 @test "cmd_create --porcelain reports untrusted hooks as skipped" {
-  local stderr_file="$BATS_TMPDIR/create-untrusted-stderr-$$"
+  local stderr_file="$BATS_TEST_TMPDIR/create-untrusted-stderr"
   local result expected_path
   git config -f "$TEST_REPO/.gtrconfig" --add hooks.postCreate "touch should-not-run"
 
@@ -287,7 +289,7 @@ _cmd_create_capture_stdout() {
 }
 
 @test "cmd_create --porcelain does not emit success records when a hook fails" {
-  local stdout_file="$BATS_TMPDIR/create-failed-stdout-$$"
+  local stdout_file="$BATS_TEST_TMPDIR/create-failed-stdout"
   git config --add gtr.hook.postCreate "exit 7"
 
   run _cmd_create_capture_stdout "$stdout_file" machine-failed --from HEAD --no-fetch --porcelain

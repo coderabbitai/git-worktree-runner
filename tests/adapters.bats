@@ -219,49 +219,49 @@ EOF
 }
 
 @test "override AI adapters preserve configured flags" {
-  export HOME="$BATS_TMPDIR/home"
+  export HOME="$BATS_TEST_TMPDIR/home"
   PATH="/usr/bin:/bin"
-  mkdir -p "$HOME/.claude/local" "$BATS_TMPDIR/worktree"
+  mkdir -p "$HOME/.claude/local" "$BATS_TEST_TMPDIR/worktree"
   cat > "$HOME/.claude/local/claude" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" > "$BATS_TMPDIR/claude-args"
+printf '%s\n' "$*" > "$BATS_TEST_TMPDIR/claude-args"
 EOF
   chmod +x "$HOME/.claude/local/claude"
 
   load_ai_adapter "claude --continue"
-  ai_start "$BATS_TMPDIR/worktree" --resume
+  ai_start "$BATS_TEST_TMPDIR/worktree" --resume
 
-  [ "$(cat "$BATS_TMPDIR/claude-args")" = "--continue --resume" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/claude-args")" = "--continue --resume" ]
 }
 
 @test "cursor AI adapter prefers current agent command and preserves flags" {
   mock_bin_dir="$(mktemp -d)"
   PATH="$mock_bin_dir:/usr/bin:/bin"
-  mkdir -p "$BATS_TMPDIR/worktree"
+  mkdir -p "$BATS_TEST_TMPDIR/worktree"
   cat > "$mock_bin_dir/agent" <<'EOF'
 #!/usr/bin/env bash
-printf '%s|%s\n' "$(pwd)" "$*" > "$BATS_TMPDIR/cursor-agent-call"
+printf '%s|%s\n' "$(pwd)" "$*" > "$BATS_TEST_TMPDIR/cursor-agent-call"
 EOF
   chmod +x "$mock_bin_dir/agent"
 
   load_ai_adapter "cursor --resume"
-  ai_start "$BATS_TMPDIR/worktree" --verbose
+  ai_start "$BATS_TEST_TMPDIR/worktree" --verbose
 
-  [ "$(cat "$BATS_TMPDIR/cursor-agent-call")" = "$BATS_TMPDIR/worktree|--resume --verbose" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/cursor-agent-call")" = "$BATS_TEST_TMPDIR/worktree|--resume --verbose" ]
 }
 
 @test "override editor adapters preserve configured flags" {
   mock_bin_dir="$(mktemp -d)"
-  mkdir -p "$BATS_TMPDIR/project"
+  mkdir -p "$BATS_TEST_TMPDIR/project"
   cat > "$mock_bin_dir/nano" <<'EOF'
 #!/usr/bin/env bash
-printf '%s|%s\n' "$(pwd)" "$*" > "$BATS_TMPDIR/nano-call"
+printf '%s|%s\n' "$(pwd)" "$*" > "$BATS_TEST_TMPDIR/nano-call"
 EOF
   chmod +x "$mock_bin_dir/nano"
   PATH="$mock_bin_dir:$PATH"
 
   load_editor_adapter "nano -w"
-  editor_open "$BATS_TMPDIR/project"
+  editor_open "$BATS_TEST_TMPDIR/project"
 
-  [ "$(cat "$BATS_TMPDIR/nano-call")" = "$BATS_TMPDIR/project|-w" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/nano-call")" = "$BATS_TEST_TMPDIR/project|-w" ]
 }
