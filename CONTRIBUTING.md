@@ -162,7 +162,7 @@ bats tests/copy_safety.bats  # Run a specific test file
 
 CI runs ShellCheck and verifies generated completions before running BATS on Linux and macOS.
 Both platforms run every test. [The suite selector](scripts/ci-tests.sh) groups
-files by runtime and uses a BATS tag to split `init.bats` on macOS Bash 3.2.
+files by runtime and uses BATS tags to split `init.bats` and `completion.bats` on macOS Bash 3.2.
 List groups with `bash scripts/ci-tests.sh macos --list` or reproduce a group
 with `bash scripts/ci-tests.sh macos init`. New test files default to the
 matching group or `other`. CI runs up to six cases per file on macOS and eight on Linux. Use

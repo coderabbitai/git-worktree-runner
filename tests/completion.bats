@@ -318,6 +318,7 @@ assert_literal_branch_completions() {
   [ "$status" -eq 0 ]
 }
 
+# bats test_tags=wrapper-only
 @test "bash Readline accepts cd targets without standalone completion loaded" {
   command -v python3 >/dev/null || skip "python3 is required for the Readline PTY test"
   setup_bash_completion_repo

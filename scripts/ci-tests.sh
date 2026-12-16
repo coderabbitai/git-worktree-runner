@@ -33,15 +33,19 @@ select_suites() {
       linux:tests/cmd_*|linux:tests/copy_*|linux:tests/core_*|linux:tests/sparse.bats|linux:tests/integration_*|linux:tests/hooks.bats) assign commands ;;
       linux:*) assign other ;;
 
-      # Only init.bats has the cache tag. Other shell tests belong with
-      # its untagged cases, including new cases by default.
-      macos:tests/init.bats|macos:tests/init_cache.bats|macos:tests/picker_identity.bats)
+      # Multiple --filter-tags arguments are alternatives. Pair cache
+      # upgrades with wrapper-only completion to separate the two PTY runs.
+      macos:tests/init.bats)
         assign init '!cache'
         assign cache cache
         ;;
-      macos:tests/completion.bats) assign completion ;;
+      macos:tests/completion.bats)
+        assign completion '!wrapper-only'
+        assign cache wrapper-only
+        ;;
+      macos:tests/picker_identity.bats) assign init ;;
       macos:tests/hooks.bats|macos:tests/init_hooks.bats|macos:tests/trust_storage.bats|macos:tests/cmd_trust.bats) assign hooks ;;
-      macos:tests/cmd_pr.bats|macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats) assign worktrees ;;
+      macos:tests/cmd_pr.bats|macos:tests/cmd_rename.bats|macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats) assign worktrees ;;
       macos:tests/cmd_*) assign commands ;;
       macos:*) assign other ;;
       *) echo "Unknown platform: $platform" >&2; return 1 ;;
