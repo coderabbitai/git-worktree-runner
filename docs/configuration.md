@@ -168,8 +168,10 @@ same folder alias select different worktrees, and older cleanup commands can
 skip worktrees. During an upgrade or rollback, use `git gtr list --ids` and
 pass the exact `path:` identifier to commands such as `git gtr rm`. Preview
 cleanup with `git gtr clean --merged --dry-run` on the upgraded client.
-The merged and closed PR checks use Git's registry even when the newly
-configured base directory does not exist yet.
+The preview checks registered worktrees without fetching or pruning, even
+when the newly configured directory does not exist yet. In that case,
+actual PR cleanup still skips removal. Restore the previous concrete path
+or create the new workspace first, then preview again before removing.
 
 The prefix combines with the sanitized folder name. For example, `dev-` and
 `feature/auth` produce `dev-feature-auth`. Empty prefixes are supported. Prefixes

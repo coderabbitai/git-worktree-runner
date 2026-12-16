@@ -169,7 +169,9 @@ resolve_base_dir() {
   fi
 
   # Warn if worktree dir is inside repo (but not a sibling)
-  if [[ "$destination" == "$canonical_repo_root"/* ]]; then
+  if [[ "$template" == *"{repo}"* && "$destination" -ef "$canonical_repo_root" ]]; then
+    log_warn "Worktrees will be created directly inside the main repository. Choose a separate directory or ignore each worktree folder."
+  elif [[ "$destination" == "$canonical_repo_root"/* ]]; then
     local rel_path="${destination#"$canonical_repo_root"/}"
     # Check if .gitignore exists and whether it includes the worktree directory
     if [ -f "$canonical_repo_root/.gitignore" ]; then

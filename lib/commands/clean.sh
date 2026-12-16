@@ -230,8 +230,10 @@ _clean_prs() {
   provider=$(_clean_detect_provider) || exit 1
   ensure_provider_cli "$provider" || exit 1
 
-  log_step "Fetching from origin..."
-  git fetch origin --prune 2>/dev/null || log_warn "Could not fetch from origin"
+  if [ "$dry_run" -eq 0 ]; then
+    log_step "Fetching from origin..."
+    git fetch origin --prune 2>/dev/null || log_warn "Could not fetch from origin"
+  fi
 
   local removed=0 skipped=0
   local main_branch
@@ -382,7 +384,7 @@ cmd_clean() {
   log_step "Cleaning up stale worktrees..."
 
   # Run git worktree prune
-  if git worktree prune 2>/dev/null; then
+  if [ "$dry_run" -eq 0 ] && git worktree prune 2>/dev/null; then
     log_info "Pruned stale worktree administrative files"
   fi
 
@@ -400,8 +402,8 @@ cmd_clean() {
   # offer to unlock and prune them (may live outside base_dir)
   _clean_locked_phantoms "$repo_root" "$yes_mode" "$dry_run" "$force"
 
-  # Only the empty-directory sweep depends on the configured base. Registered
-  # worktrees may still live elsewhere after a configuration change.
+  # Registered worktrees may still live elsewhere after a base change.
+  # Preview them without enabling removal from a previously missing base.
   if [ -d "$base_dir" ]; then
     local cleaned=0 dir
     while IFS= read -r -d '' dir; do
@@ -420,6 +422,12 @@ cmd_clean() {
     fi
   else
     log_info "No worktrees directory to clean"
+    if [ "$dry_run" -eq 0 ]; then
+      if [ "$merged_mode" -eq 1 ] || [ "$closed_mode" -eq 1 ]; then
+        log_warn "Skipping PR cleanup because the configured directory is missing. Use --dry-run to inspect registered worktrees."
+      fi
+      return 0
+    fi
   fi
 
   # PR/MR cleanup mode: remove worktrees with matching PRs/MRs (handles squash merges)

@@ -222,9 +222,20 @@ teardown() {
   _clean_detect_provider() { printf "github"; }
   ensure_provider_cli() { return 0; }
   check_branch_merged() { [ "$2" = "before-template" ]; }
+  git() {
+    case "$1 $2" in
+      "fetch origin"|"worktree prune") touch "$TEST_REPO/changed" ;;
+    esac
+    command git "$@"
+  }
   run cmd_clean --merged --dry-run --yes
   [ "$status" -eq 0 ]
   [[ "$output" == *"Would remove: before-template ($TEST_WT_PATH)"* ]]
+  [ ! -e "$TEST_REPO/changed" ]
+  [ -d "$TEST_WT_PATH" ]
+  run cmd_clean --merged --yes --force
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping PR cleanup"* ]]
   [ -d "$TEST_WT_PATH" ]
 }
 
@@ -360,7 +371,6 @@ assert_cleanup_preserves_hook_commit() {
 
 @test "cmd_clean skips a replacement worktree at the same branch and tip after preRemove" {
   setup_validated_tip_candidate
-  git config gtr.worktrees.dir '../{repo}-workspace'
   run_hooks_in() {
     echo pre >> "$TEST_REPO/hook-order"
     git worktree move "$TEST_WT_PATH" "$TEST_WT_PATH-original" || return 1

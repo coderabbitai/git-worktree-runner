@@ -41,6 +41,14 @@ setup() {
   done
 }
 
+@test "a template pointing to the repository itself warns before creation" {
+  git config gtr.worktrees.dir '../missing/../{repo}'
+  run resolve_base_dir "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"directly inside the main repository"* ]]
+  [ ! -e "${REPO%/*}/missing" ]
+}
+
 @test "template containment follows a symlink after a missing path component" {
   ln -s "$REPO" "$REPO-link"
   git config gtr.worktrees.dir '../missing/../{repo}-link/trees'
