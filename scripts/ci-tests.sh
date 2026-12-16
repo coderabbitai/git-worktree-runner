@@ -42,11 +42,11 @@ select_suites() {
         assign readline readline-quoting
         ;;
       macos:tests/trust_storage.bats) assign storage ;;
-      macos:tests/cmd_clean.bats|macos:tests/cmd_create*) assign lifecycle ;;
-      macos:tests/hooks.bats|macos:tests/cmd_remove*|macos:tests/cmd_rename*) assign removal-and-hooks ;;
+      macos:tests/cmd_clean.bats|macos:tests/cmd_create*|macos:tests/cmd_pr.bats) assign lifecycle ;;
+      macos:tests/hooks.bats|macos:tests/init_*) assign hooks-and-init ;;
+      macos:tests/cmd_remove*|macos:tests/cmd_rename*|macos:tests/integration_*|macos:tests/workspace.bats) assign integration ;;
       macos:tests/cmd_*|macos:tests/copy_*) assign commands ;;
       macos:tests/trust_*) assign trust ;;
-      macos:tests/integration_*|macos:tests/init_*|macos:tests/workspace.bats) assign integration ;;
       macos:tests/core_*|macos:tests/sparse.bats|macos:tests/bare_*) assign core ;;
       macos:*) assign other ;;
       *) echo "Unknown platform: $platform" >&2; return 1 ;;
