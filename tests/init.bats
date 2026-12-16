@@ -661,6 +661,7 @@ CFG
   [[ "$output" == *"using_subcommand cd' -a '(echo 1; _gtr_cd_branches)'"* ]]
 }
 
+# bats file_tags=navigation
 @test "cd branch helper skips detached checkouts and ignores branch-like lines in paths" {
   # The helper validates config like the CLI; keep host config out of the check.
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
@@ -1284,6 +1285,7 @@ STUB
 
 # ── caching (default behavior) ──────────────────────────────────────────────
 
+# bats file_tags=cache
 @test "init creates cache file and returns output" {
   GTR_VERSION="9.9.9" run cmd_init zsh
   [ "$status" -eq 0 ]
@@ -1384,6 +1386,7 @@ run_documented_init_upgrade() (
   done
 )
 
+# bats file_tags=documented-setup
 @test "documented bash setup checks installed version and schema before loading cache" {
   run run_documented_init_upgrade bash Bash
   [ "$status" -eq 0 ]
@@ -1401,6 +1404,7 @@ run_documented_init_upgrade() (
   [ "$status" -eq 0 ]
 }
 
+# bats file_tags=cache
 @test "cache uses --as func name in cache key" {
   GTR_VERSION="9.9.9" run cmd_init bash --as myfn
   [ "$status" -eq 0 ]

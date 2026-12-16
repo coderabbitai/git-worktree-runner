@@ -355,6 +355,7 @@ exercise_generated_storage() (
   exercise_generated_storage fish
 }
 
+# bats file_tags=macos-acl
 @test "macOS trust storage rejects write ACLs on directories and markers without changing them" {
   [ "$(uname -s)" = Darwin ] || skip 'macOS ACL syntax'
   _hooks_mark_trusted "$TEST_REPO/.gtrconfig"

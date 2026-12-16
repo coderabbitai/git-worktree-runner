@@ -15,7 +15,7 @@ shellcheck bin/gtr bin/git-gtr lib/*.sh lib/commands/*.sh adapters/editor/*.sh a
 ./scripts/generate-completions.sh --check   # committed completions match the generator
 ```
 
-CI runs these checks on code changes. Linux runs the full suite in one job and macOS divides the test files across four Bash 3.2 jobs.
+CI runs these checks on code changes. `scripts/ci-tests.sh` divides the full suite across Linux jobs and across macOS Bash 3.2 jobs.
 
 ## Manual Matrix
 

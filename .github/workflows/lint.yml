@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_only: ${{ steps.release.outputs.release_only }}
+      macos: ${{ steps.matrix.outputs.macos }}
+      linux: ${{ steps.matrix.outputs.linux }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -38,7 +40,7 @@ jobs:
 
       - name: Run ShellCheck
         run: |
-          shellcheck bin/gtr bin/git-gtr lib/*.sh lib/commands/*.sh adapters/editor/*.sh adapters/ai/*.sh
+          shellcheck bin/gtr bin/git-gtr lib/*.sh lib/commands/*.sh adapters/editor/*.sh adapters/ai/*.sh scripts/ci-tests.sh
 
       - name: Verify completion files are up to date
         run: ./scripts/generate-completions.sh --check
@@ -61,6 +63,15 @@ jobs:
             echo "release_only=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Collect test suites
+        id: matrix
+        if: steps.release.outputs.release_only != 'true'
+        run: |
+          for platform in macos linux; do
+            suites=$(bash scripts/ci-tests.sh "$platform" --list)
+            echo "$platform=$suites" >> "$GITHUB_OUTPUT"
+          done
+
   bash-compatibility:
     name: macOS Bash 3.2 (${{ matrix.suite }})
     needs: checks
@@ -68,7 +79,7 @@ jobs:
     runs-on: macos-latest
     strategy:
       matrix:
-        suite: [commands, init, completion-and-trust, other]
+        suite: ${{ fromJSON(needs.checks.outputs.macos) }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -108,26 +119,16 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
           export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
           : > "$GIT_CONFIG_GLOBAL"
-          # Group by measured runtime, independent of the runner's glob order.
-          shard=()
-          for file in tests/*.bats; do
-            case "$file" in
-              tests/cmd_*) suite=commands ;;
-              tests/init*) suite=init ;;
-              tests/completion*|tests/trust_*) suite=completion-and-trust ;;
-              *) suite=other ;;
-            esac
-            if [[ "$suite" == "$SUITE" ]]; then
-              shard+=("$file")
-            fi
-          done
-          bats "${shard[@]}"
+          /bin/bash scripts/ci-tests.sh macos "$SUITE"
 
   test:
-    name: Tests
+    name: Linux (${{ matrix.suite }})
     needs: checks
     if: needs.checks.outputs.release_only != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        suite: ${{ fromJSON(needs.checks.outputs.linux) }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -137,6 +138,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bats fish zsh
 
       - name: Run tests
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           # Tests write global settings and XDG state; isolate them from the
           # runner image. Permission regressions supply their own unsafe files.
@@ -146,4 +149,4 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
           export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
           : > "$GIT_CONFIG_GLOBAL"
-          bats tests/
+          bash scripts/ci-tests.sh linux "$SUITE"

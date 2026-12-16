@@ -253,6 +253,7 @@ assert_literal_branch_completions() {
   done
 }
 
+# bats test_tags=readline-quoting
 @test "bash Readline accepts branch names literally in every quoting context" {
   command -v python3 >/dev/null || skip "python3 is required for the Readline PTY test"
   setup_bash_completion_repo
