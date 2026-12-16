@@ -662,6 +662,8 @@ CFG
 }
 
 @test "cd branch helper skips detached checkouts and ignores branch-like lines in paths" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   git worktree list --porcelain -z >/dev/null 2>&1 || skip "Git lacks -z"
   local repo="$BATS_TEST_TMPDIR/repo" shell_name
   git init -q "$repo"
@@ -681,6 +683,8 @@ CFG
 }
 
 @test "cd branch helper rejects writable config before listing worktrees" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   local shell_name
   git init -q "$BATS_TEST_TMPDIR/repo"
   cd "$BATS_TEST_TMPDIR/repo"
@@ -700,6 +704,8 @@ CFG
 }
 
 @test "cd branch helper falls back to escaped GTR records when Git lacks -z" {
+  # The helper validates config like the CLI; keep host config out of the check.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   local shell_name
   cat > "$BATS_TEST_TMPDIR/git" <<'STUB'
 #!/bin/sh
