@@ -62,20 +62,20 @@ jobs:
           fi
 
   bash-compatibility:
-    name: macOS Bash 3.2 (${{ matrix.shard }})
+    name: macOS Bash 3.2 (${{ matrix.suite }})
     needs: checks
     if: needs.checks.outputs.release_only != 'true'
     runs-on: macos-latest
     strategy:
       matrix:
-        shard: [0, 1, 2, 3]
+        suite: [commands, init, completion-and-trust, other]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
 
       - name: Exercise CLI startup and shell integration with system Bash
-        if: matrix.shard == 0
+        if: matrix.suite == 'init'
         shell: /bin/bash --noprofile --norc -eo pipefail {0}
         run: |
           export PATH="$PWD/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -98,8 +98,7 @@ jobs:
       - name: Run test shard with system Bash
         shell: /bin/bash --noprofile --norc -eo pipefail {0}
         env:
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ strategy.job-total }}
+          SUITE: ${{ matrix.suite }}
         run: |
           # Keep BATS and CLI shebangs on Bash 3.2, even when Homebrew has Bash.
           export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -109,11 +108,18 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
           export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
           : > "$GIT_CONFIG_GLOBAL"
-          # Round-robin by file so new suites are included automatically.
-          files=(tests/*.bats)
+          # Group by measured runtime, independent of the runner's glob order.
           shard=()
-          for ((i = SHARD; i < ${#files[@]}; i += SHARDS)); do
-            shard+=("${files[i]}")
+          for file in tests/*.bats; do
+            case "$file" in
+              tests/cmd_*) suite=commands ;;
+              tests/init*) suite=init ;;
+              tests/completion*|tests/trust_*) suite=completion-and-trust ;;
+              *) suite=other ;;
+            esac
+            if [[ "$suite" == "$SUITE" ]]; then
+              shard+=("$file")
+            fi
           done
           bats "${shard[@]}"
 
