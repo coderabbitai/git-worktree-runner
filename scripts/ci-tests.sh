@@ -7,11 +7,7 @@ platform=${1:?expected macos or linux}
 suite=${2:?expected --list or a suite name}
 files=()
 # Overlap subprocess waits, but keep files sequential for fixture isolation.
-workers=6
-if [[ "$platform" == linux ]]; then
-  workers=8
-fi
-options=(--jobs "$workers" --no-parallelize-across-files --print-output-on-failure)
+options=(--jobs 8 --no-parallelize-across-files --print-output-on-failure)
 
 # Keep matrix discovery and file selection on the same code path.
 assign() {
@@ -44,7 +40,8 @@ select_suites() {
         assign cache wrapper-only
         ;;
       macos:tests/picker_identity.bats) assign init ;;
-      macos:tests/hooks.bats|macos:tests/init_hooks.bats|macos:tests/trust_storage.bats|macos:tests/cmd_trust.bats) assign hooks ;;
+      macos:tests/init_hooks.bats) assign completion ;;
+      macos:tests/hooks.bats|macos:tests/trust_storage.bats|macos:tests/cmd_trust.bats) assign hooks ;;
       macos:tests/cmd_pr.bats|macos:tests/cmd_rename.bats|macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats) assign worktrees ;;
       macos:tests/cmd_*) assign commands ;;
       macos:*) assign other ;;
