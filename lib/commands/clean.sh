@@ -376,33 +376,26 @@ cmd_clean() {
   # offer to unlock and prune them (may live outside base_dir)
   _clean_locked_phantoms "$repo_root" "$yes_mode" "$dry_run" "$force"
 
-  if [ ! -d "$base_dir" ]; then
-    log_info "No worktrees directory to clean"
-    return 0
-  fi
-
-  # Find and remove empty directories
-  local cleaned=0
-  local empty_dirs
-  empty_dirs=$(find "$base_dir" -maxdepth 1 -type d -empty 2>/dev/null | grep -Fxv "$base_dir" || true)
-
-  if [ -n "$empty_dirs" ]; then
-    while IFS= read -r dir; do
-      if [ -n "$dir" ]; then
-        if rmdir "$dir" 2>/dev/null; then
-          cleaned=$((cleaned + 1))
-          log_info "Removed empty directory: $(basename "$dir")"
-        fi
+  # Only the empty-directory sweep depends on the configured base. Registered
+  # worktrees may still live elsewhere after a configuration change.
+  if [ -d "$base_dir" ]; then
+    local cleaned=0 dir
+    while IFS= read -r -d '' dir; do
+      if [ "$dry_run" -eq 1 ]; then
+        log_info "Would remove empty directory: $dir"
+      elif rmdir "$dir" 2>/dev/null; then
+        cleaned=$((cleaned + 1))
+        log_info "Removed empty directory: $(basename "$dir")"
       fi
-    done <<EOF
-$empty_dirs
-EOF
-  fi
+    done < <(find "$base_dir" -mindepth 1 -maxdepth 1 -type d -empty -print0 2>/dev/null)
 
-  if [ "$cleaned" -gt 0 ]; then
-    log_info "Cleanup complete ($cleaned director$([ "$cleaned" -eq 1 ] && echo 'y' || echo 'ies') removed)"
+    if [ "$cleaned" -gt 0 ]; then
+      log_info "Cleanup complete ($cleaned director$([ "$cleaned" -eq 1 ] && echo 'y' || echo 'ies') removed)"
+    elif [ "$dry_run" -eq 0 ]; then
+      log_info "Cleanup complete (no empty directories found)"
+    fi
   else
-    log_info "Cleanup complete (no empty directories found)"
+    log_info "No worktrees directory to clean"
   fi
 
   # PR/MR cleanup mode: remove worktrees with matching PRs/MRs (handles squash merges)

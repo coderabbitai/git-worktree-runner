@@ -25,6 +25,20 @@ teardown() {
   [ ! -d "$TEST_WORKTREES_DIR/empty-dir" ]
 }
 
+@test "cmd_clean keeps newline paths intact and leaves empty directories alone on dry run" {
+  local base="$TEST_WORKTREES_DIR/"$'line\nbreak'
+  git config gtr.worktrees.dir "$base"
+  mkdir -p "$base/empty" "$TEST_REPO/break/empty"
+  run cmd_clean --dry-run
+  [ "$status" -eq 0 ]
+  [ -d "$base/empty" ]
+  [ -d "$TEST_REPO/break/empty" ]
+  run cmd_clean
+  [ "$status" -eq 0 ]
+  [ ! -d "$base/empty" ]
+  [ -d "$TEST_REPO/break/empty" ]
+}
+
 @test "cmd_clean preserves non-empty directories" {
   create_test_worktree "keep-me"
   cmd_clean
@@ -200,6 +214,18 @@ teardown() {
   run cmd_clean --merged --force --yes
   [ "$status" -eq 0 ]
   [ ! -d "$TEST_WORKTREES_DIR/merged-force" ]
+}
+
+@test "cmd_clean checks registered branches before the new template directory exists" {
+  create_test_worktree "before-template"
+  git config gtr.worktrees.dir '../{repo}-workspace'
+  _clean_detect_provider() { printf "github"; }
+  ensure_provider_cli() { return 0; }
+  check_branch_merged() { [ "$2" = "before-template" ]; }
+  run cmd_clean --merged --dry-run --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would remove: before-template ($TEST_WT_PATH)"* ]]
+  [ -d "$TEST_WT_PATH" ]
 }
 
 @test "cmd_clean --merged uses nested registered worktree path" {

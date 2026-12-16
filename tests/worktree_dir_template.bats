@@ -30,6 +30,14 @@ setup() {
   [ -f "$REPO-linked/.git" ]
 }
 
+@test "a template returning to the checkout warns before creating nested directories" {
+  git config gtr.worktrees.dir '.././{repo}/new/trees'
+  run resolve_base_dir "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Worktrees are inside repository at: new/trees"* ]]
+  [ ! -e "$REPO/new" ]
+}
+
 @test "repo placeholder follows normal config precedence for absolute, relative and home paths" {
   export GTR_WORKTREES_DIR="$REPO-env/{repo}/{repo}"
   [ "$(resolve_base_dir "$REPO")" = "$REPO-env/foo/foo" ]

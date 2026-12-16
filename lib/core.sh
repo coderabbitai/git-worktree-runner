@@ -110,15 +110,20 @@ resolve_base_dir() {
     # Check if absolute or relative
     if [ "${base_dir#/}" = "$base_dir" ]; then
       # Relative path - resolve from repo root
-      if [[ "$template" == ../*"$token"* ]]; then
-        # A new sibling does not exist yet. Avoid treating repo/../name as
-        # an in-repo directory when deciding whether to warn about ignores.
-        base_dir="${repo_root%/*}/${base_dir#../}"
-      else
-        base_dir="$repo_root/$base_dir"
+      base_dir="$repo_root/$base_dir"
+    fi
+
+    # A template may point out of the checkout and back in. Resolve the
+    # existing ancestor before classifying a not-yet-created worktree base.
+    if [[ "$template" == *"$token"* && ! -d "$base_dir" ]]; then
+      local ancestor="$base_dir" parent
+      while [[ "$ancestor" == */* && ! -d "$ancestor" ]]; do
+        ancestor=${ancestor%/*}
+      done
+      if [ -d "$ancestor" ] && _canonicalize_path_into parent "$ancestor"; then
+        base_dir="$parent${base_dir#"$ancestor"}"
       fi
     fi
-    # Absolute paths (starting with /) are used as-is
   fi
 
   # Canonicalize base_dir if it exists

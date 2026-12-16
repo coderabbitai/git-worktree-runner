@@ -162,6 +162,15 @@ If your path already contains the literal text `{repo}`, change it to
 `{{repo}}` to keep that text. Existing worktrees stay where they are.
 Without a configured directory, the default remains `<repo-name>-worktrees`.
 
+Upgrade all clients and automation sharing a checkout before enabling this
+setting. Older versions treat `{repo}` literally. Mixing versions can make the
+same folder alias select different worktrees, and older cleanup commands can
+skip worktrees. During an upgrade or rollback, use `git gtr list --ids` and
+pass the exact `path:` identifier to commands such as `git gtr rm`. Preview
+cleanup with `git gtr clean --merged --dry-run` on the upgraded client.
+The merged and closed PR checks use Git's registry even when the newly
+configured base directory does not exist yet.
+
 The prefix combines with the sanitized folder name. For example, `dev-` and
 `feature/auth` produce `dev-feature-auth`. Empty prefixes are supported. Prefixes
 containing `/` or `\` are rejected from every configuration source, including
