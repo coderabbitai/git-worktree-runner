@@ -37,8 +37,7 @@ select_suites() {
         ;;
       macos:tests/completion.bats) assign completion ;;
       macos:tests/hooks.bats|macos:tests/init_hooks.bats|macos:tests/trust_storage.bats|macos:tests/cmd_trust.bats) assign hooks ;;
-      macos:tests/cmd_pr.bats) assign worktrees ;;
-      macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats|macos:tests/bare_*|macos:tests/integration_*) assign worktrees ;;
+      macos:tests/cmd_pr.bats|macos:tests/*copy*|macos:tests/core_*|macos:tests/sparse.bats) assign worktrees ;;
       macos:tests/cmd_*) assign commands ;;
       macos:*) assign other ;;
       *) echo "Unknown platform: $platform" >&2; return 1 ;;

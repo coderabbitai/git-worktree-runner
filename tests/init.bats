@@ -1331,22 +1331,33 @@ STUB
   [[ "$stamp" == *"init=2"* ]]
 }
 
-@test "init invalidates older schemas at the same CLI version" {
-  local shell_name func_name schema cache_file
-  mkdir -p "$XDG_CACHE_HOME/gtr"
-  for shell_name in bash zsh fish; do
-    for func_name in gtr gwtr; do
-      for schema in 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
-        cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
-        printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
-          "$schema" "$func_name" "$shell_name" > "$cache_file"
-        run cmd_init "$shell_name" --as "$func_name"
-        [ "$status" -eq 0 ]
-        [[ "$output" != *old-cache* ]]
-        [[ "$(head -1 "$cache_file")" == *"init=21"* ]]
-      done
+check_previous_init_schemas() {
+  local shell_name="$1" func_name schema cache_file
+  for func_name in gtr gwtr; do
+    cache_file="$XDG_CACHE_HOME/gtr/init-$func_name.$shell_name"
+    for schema in 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6; do
+      printf '# gtr-cache: version=test init=%s func=%s shell=%s\nold-cache\n' \
+        "$schema" "$func_name" "$shell_name" > "$cache_file" || return 1
+      run cmd_init "$shell_name" --as "$func_name"
+      [ "$status" -eq 0 ] || return 1
+      [[ "$output" != *old-cache* ]] || return 1
+      [[ "$(head -1 "$cache_file")" == *"init=21"* ]] || return 1
     done
   done
+}
+
+@test "init invalidates older schemas at the same CLI version" {
+  local shell_name pid pids=() failed=0
+  mkdir -p "$XDG_CACHE_HOME/gtr"
+  # Each shell writes distinct cache files. Join all workers before teardown.
+  for shell_name in bash zsh fish; do
+    check_previous_init_schemas "$shell_name" &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  [ "$failed" -eq 0 ]
 }
 
 # Execute the published setup itself, so docs cannot silently bypass cmd_init's
