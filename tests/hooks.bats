@@ -5,7 +5,7 @@ load test_helper
 
 setup() {
   setup_integration_repo
-  export XDG_CONFIG_HOME="$BATS_TMPDIR/gtr-hooks-config-$$"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/gtr-hooks-config"
   source_gtr_libs
 }
 
@@ -195,7 +195,7 @@ EOF
 }
 
 @test "repo-specific trust markers differ for the same hook content" {
-  local second_repo="$BATS_TMPDIR/second-repo"
+  local second_repo="$BATS_TEST_TMPDIR/second-repo"
   mkdir -p "$second_repo"
   git -C "$second_repo" init --quiet
 

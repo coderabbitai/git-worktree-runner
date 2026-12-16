@@ -6,7 +6,7 @@ set -euo pipefail
 platform=${1:?expected macos or linux}
 suite=${2:?expected --list or a suite name}
 files=()
-filter=()
+options=()
 
 # Keep matrix discovery and file selection on the same code path. Only
 # single-file suites use tag filters, always paired with their complement.
@@ -16,7 +16,7 @@ assign() {
   elif [[ "$suite" == "$1" ]]; then
     files+=("$file")
     if [[ -n "${2:-}" ]]; then
-      filter=(--filter-tags "$2")
+      options=(--filter-tags "$2")
     fi
   fi
 }
@@ -69,6 +69,15 @@ else
     echo "No test files for $platform/$suite" >&2
     exit 1
   fi
+  # Only overlap tests with independent fixtures. Keep files sequential so
+  # suites that write global Git settings cannot affect other files.
+  if [[ "$platform" == macos ]]; then
+    case "$suite" in
+      init|navigation|documented-setup|integration|hooks|remove|storage|trust|core)
+        options+=(--jobs 3 --no-parallelize-across-files)
+        ;;
+    esac
+  fi
   # Bash 3.2 treats an empty array as unset under nounset.
-  bats ${filter[@]+"${filter[@]}"} "${files[@]}"
+  bats ${options[@]+"${options[@]}"} "${files[@]}"
 fi
