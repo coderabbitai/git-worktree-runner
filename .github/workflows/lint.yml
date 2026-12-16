@@ -163,4 +163,6 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/gtr-cache"
           export XDG_DATA_HOME="$RUNNER_TEMP/gtr-data"
           : > "$GIT_CONFIG_GLOBAL"
-          bash scripts/ci-tests.sh linux "$SUITE"
+          # An inherited ignored SIGPIPE makes a late Bash writer print a
+          # diagnostic when a pipeline reader exits. Use normal shell signals.
+          env --default-signal=PIPE bash scripts/ci-tests.sh linux "$SUITE"

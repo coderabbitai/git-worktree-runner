@@ -7,7 +7,11 @@ platform=${1:?expected macos or linux}
 suite=${2:?expected --list or a suite name}
 files=()
 # Overlap subprocess waits, but keep files sequential for fixture isolation.
-options=(--jobs 6 --no-parallelize-across-files --print-output-on-failure)
+workers=6
+if [[ "$platform" == linux ]]; then
+  workers=8
+fi
+options=(--jobs "$workers" --no-parallelize-across-files --print-output-on-failure)
 
 # Keep matrix discovery and file selection on the same code path.
 assign() {
@@ -26,7 +30,7 @@ select_suites() {
   for file in tests/*.bats; do
     # Linux is faster per test and can run whole files in larger groups.
     case "$platform:$file" in
-      linux:tests/cmd_*|linux:tests/copy_*|linux:tests/core_*|linux:tests/sparse.bats|linux:tests/integration_*) assign commands ;;
+      linux:tests/cmd_*|linux:tests/copy_*|linux:tests/core_*|linux:tests/sparse.bats|linux:tests/integration_*|linux:tests/hooks.bats) assign commands ;;
       linux:*) assign other ;;
 
       # Only init.bats has the cache tag. Other shell tests belong with
