@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-16
+
+### Fixed
+
+- On Bash 3.2, file copying now detects recursive `**` patterns with a built-in string match, avoiding a race that could cause missed matches when `pipefail` is enabled ([`8c1f65d`](https://github.com/coderabbitai/git-worktree-runner/commit/8c1f65d012e743a91fa7d4ad775f71b979fe55a3)).
+
 ## [3.2.0] - 2026-12-15
 
 ### Added
@@ -367,7 +373,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 - Improved base directory resolution logic to distinguish `.` (repo root), `./path` (repo-internal) from other relative values (sibling directories)
 
-[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.1.0...v3.2.0
 [2.10.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.9.0...v2.10.0
 [2.8.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.8.0...v2.8.1
