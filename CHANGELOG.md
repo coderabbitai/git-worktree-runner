@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-15
+
 ### Added
 
-- `gtr.worktrees.dir` accepts `{repo}` for the main repository directory name. Use `{{repo}}` to keep a literal `{repo}` ([#205](https://github.com/coderabbitai/git-worktree-runner/issues/205)).
+- `gtr.worktrees.dir` accepts `{repo}` for the main repository directory name. For example, `../{repo}-workspace` gives each repository a sibling workspace ([#271](https://github.com/coderabbitai/git-worktree-runner/pull/271)).
 - `git gtr rm --dry-run` (`-n`) previews selected worktrees, local changes, locks, and optional branch deletion without running removal hooks ([#237](https://github.com/coderabbitai/git-worktree-runner/pull/237)).
 
 ### Changed
@@ -17,10 +19,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ### Fixed
 
-- `git gtr clean --dry-run` leaves empty directories and registry entries intact and skips the fetch. Cleanup preserves embedded newlines in paths and rechecks checkout identity around removal hooks.
+- `git gtr clean --dry-run` leaves empty directories and registry entries intact and skips fetching. Cleanup preserves newlines in paths, resolves shorthand `--to` filters before fetching, and rechecks checkout identity around removal hooks ([#271](https://github.com/coderabbitai/git-worktree-runner/pull/271)).
+- Worktree creation rejects branch names starting with a dash, including names supplied interactively or by a PR provider ([#269](https://github.com/coderabbitai/git-worktree-runner/pull/269)).
+- Warnings for worktrees inside a repository use Git’s ignore rules, including for directory names containing dots, plus signs, or brackets ([#270](https://github.com/coderabbitai/git-worktree-runner/pull/270)).
 - `git gtr trust` and the Bash, Zsh, and Fish helpers use system directories for hashing and fall back to `sha256sum` when `shasum` is missing or fails. Existing approvals remain valid with either tool ([#204](https://github.com/coderabbitai/git-worktree-runner/pull/204)).
 - `git gtr new --porcelain` reports which hooks ran or were skipped at dispatch, even if the configuration changed during creation.
 - `git gtr init` reads the cache stamp and shell helper together so concurrent upgrades cannot mix versions.
+
+### Upgrading
+
+- If your configured directory already contains the literal text `{repo}`, use `{{repo}}` to preserve it. Upgrade all clients and automation sharing a checkout before enabling templates. Existing worktrees stay in place.
+- Restart your shell to load the updated `gtr cd` completions.
 
 ## [3.1.0] - 2026-11-17
 
@@ -358,7 +367,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 - Improved base directory resolution logic to distinguish `.` (repo root), `./path` (repo-internal) from other relative values (sibling directories)
 
-[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.1.0...v3.2.0
 [2.10.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.9.0...v2.10.0
 [2.8.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.8.0...v2.8.1
 [2.8.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.7.3...v2.8.0
