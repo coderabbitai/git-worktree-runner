@@ -86,6 +86,15 @@ _cmd_create_capture_stdout() {
   assert_next_steps_suggestions "$branch" "$TEST_WORKTREES_DIR/collision-folder"
 }
 
+@test "new CLI targets the created checkout when a branch in the previous base shadows its folder" {
+  create_test_worktree review
+  git config gtr.worktrees.dir "$TEST_WORKTREES_DIR/{repo}"
+  local created="$TEST_WORKTREES_DIR/${TEST_REPO##*/}/review"
+  run "$PROJECT_ROOT/bin/gtr" new feature/auth --folder review --from HEAD --no-fetch --no-copy --no-hooks --yes
+  [ "$status" -eq 0 ]
+  assert_next_steps_suggestions "path:$(_tsv_escape_field "$created")" "$created"
+}
+
 @test "post-create next steps quote a literal registered folder alias" {
   local folder='review "quotes" and $(>next-steps-marker)'
   git worktree add --quiet -b folder-alias "$TEST_WORKTREES_DIR/$folder" HEAD

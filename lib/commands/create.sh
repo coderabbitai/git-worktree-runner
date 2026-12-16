@@ -28,23 +28,25 @@ _post_create_copy() {
   fi
 }
 
-# Show next steps after worktree creation (resolves collision for --folder overrides)
+# Show next steps after worktree creation (resolves collisions for --folder overrides)
 # Usage: _post_create_next_steps branch_name folder_name folder_override repo_root base_dir prefix
-# shellcheck disable=SC2154  # _ctx_is_main set by resolve_target/unpack_target
+# shellcheck disable=SC2154  # _ctx_* set by resolve_target/unpack_target
 _post_create_next_steps() {
   local branch_name="$1" folder_name="$2" folder_override="$3"
   local repo_root="$4" base_dir="$5" prefix="$6"
 
   local next_steps_id
   if [ -n "$folder_override" ]; then
-    # Check if folder_name would resolve to main repo (collision with current branch)
-    local resolve_result
+    local resolve_result created="$base_dir/$prefix$folder_name"
     if resolve_result=$(resolve_target "$folder_name" "$repo_root" "$base_dir" "$prefix" 2>/dev/null); then
       unpack_target "$resolve_result"
-    
+
       if [ "$_ctx_is_main" = "1" ]; then
-        # Collision: folder name matches current branch, use branch name instead
         next_steps_id="$branch_name"
+      elif [[ ! "$_ctx_worktree_path" -ef "$created" ]]; then
+        # A branch in a previous base can shadow the new folder alias.
+        _canonicalize_path_into created "$created" || return 1
+        next_steps_id="path:$(_tsv_escape_field "$created")"
       else
         next_steps_id="$folder_name"
       fi

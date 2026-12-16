@@ -279,6 +279,29 @@ teardown() {
   [ -d "$TEST_WORKTREES_DIR/merged-to-feature" ]
 }
 
+@test "cmd_clean keeps the preview's target branch when fetch changes a shorthand ref" {
+  create_test_worktree "filter-check"
+  _clean_detect_provider() { printf "github"; }
+  ensure_provider_cli() { return 0; }
+  git() {
+    if [ "$1" = fetch ]; then
+      command git update-ref refs/remotes/team/main HEAD
+    else
+      command git "$@"
+    fi
+  }
+  check_branch_merged() {
+    [ "$(normalize_target_ref "$3")" = main ]
+  }
+  run cmd_clean --merged --to team/main --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Would remove:"* ]]
+  run cmd_clean --merged --to team/main --yes
+  [ "$status" -eq 0 ]
+  git show-ref --verify --quiet refs/remotes/team/main
+  [ -d "$TEST_WT_PATH" ]
+}
+
 @test "cmd_clean --closed --to removes closed worktrees" {
   create_test_worktree "closed-to-main"
   create_test_worktree "closed-to-feature"

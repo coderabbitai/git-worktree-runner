@@ -230,6 +230,13 @@ _clean_prs() {
   provider=$(_clean_detect_provider) || exit 1
   ensure_provider_cli "$provider" || exit 1
 
+  # Freeze shorthand such as team/main before fetching can create or prune
+  # refs/remotes/team/main. The provider treats refs/heads/... as literal.
+  case "$target_ref" in
+    refs/heads/*|refs/remotes/*|origin/*|upstream/*) ;;
+    */*) target_ref="refs/heads/$(normalize_target_ref "$target_ref")" || return 1 ;;
+  esac
+
   if [ "$dry_run" -eq 0 ]; then
     log_step "Fetching from origin..."
     git fetch origin --prune 2>/dev/null || log_warn "Could not fetch from origin"
