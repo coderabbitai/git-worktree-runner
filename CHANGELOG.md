@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-17
+
 ### Fixed
 
-- On macOS, Homebrew Git no longer stops every command with "Unsafe Git configuration: /opt/homebrew/etc". Paths writable by the `admin` group are accepted when `admin` holds only the current user and root and the Mac uses no network directory; any other member, nested group, or other group is still rejected.
+- On macOS, GTR now accepts Homebrew Git's group-writable configuration path when the Mac uses only the local directory and GTR can verify that every member of the `admin` group is the current user or root ([#272](https://github.com/coderabbitai/git-worktree-runner/pull/272)).
 
 ## [3.2.1] - 2026-12-16
 
@@ -377,7 +379,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 - Improved base directory resolution logic to distinguish `.` (repo root), `./path` (repo-internal) from other relative values (sibling directories)
 
-[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.1...HEAD
+[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.2...HEAD
+[3.2.2]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.1.0...v3.2.0
 [2.10.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v2.9.0...v2.10.0
