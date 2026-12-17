@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-17
+
 ### Changed
 
 - `git gtr new` skips fetching in repositories without remotes and starts new branches at the current commit unless a different base or remote is selected.
@@ -390,7 +392,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 - Improved base directory resolution logic to distinguish `.` (repo root), `./path` (repo-internal) from other relative values (sibling directories)
 
-[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.2...HEAD
+[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.1.0...v3.2.0
