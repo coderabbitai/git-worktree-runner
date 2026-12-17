@@ -32,6 +32,20 @@ resolve_script_dir() {
 
 # Source library files
 . "$GTR_DIR/lib/ui.sh"
+
+# Shell startup only needs the generators and their safety helpers. They
+# validate the executable cache here and check Git config when a helper uses it.
+if [ "${1:-}" = init ]; then
+  shift
+  _GTR_CURRENT_COMMAND=init
+  . "$GTR_DIR/lib/config_safety.sh"
+  . "$GTR_DIR/lib/trust_history.sh"
+  . "$GTR_DIR/lib/commands/help.sh"
+  . "$GTR_DIR/lib/commands/init.sh"
+  cmd_init "$@"
+  exit 0
+fi
+
 . "$GTR_DIR/lib/args.sh"
 . "$GTR_DIR/lib/config.sh"
 . "$GTR_DIR/lib/config_safety.sh"
@@ -111,9 +125,6 @@ main() {
       ;;
     completion)
       cmd_completion "$@"
-      ;;
-    init)
-      cmd_init "$@"
       ;;
     trust)
       cmd_trust "$@"
