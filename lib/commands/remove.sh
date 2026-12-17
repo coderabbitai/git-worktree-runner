@@ -77,7 +77,7 @@ cmd_remove() {
     if [ -n "$branch_name" ]; then
       if [ "$delete_branch" -eq 1 ]; then
         if [ "$yes_mode" -eq 1 ] || prompt_yes_no "Also delete branch '$branch_name'?"; then
-          if git branch -D "$branch_name" 2>/dev/null; then
+          if git branch -D -- "$branch_name" 2>/dev/null; then
             log_info "Branch deleted: $branch_name"
           else
             log_warn "Could not delete branch: $branch_name"

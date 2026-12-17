@@ -12,6 +12,15 @@ teardown() {
   teardown_integration_repo
 }
 
+@test "rm deletes a dash-prefixed branch selected by folder" {
+  create_dash_branch_worktree
+  run "$PROJECT_ROOT/bin/gtr" rm sample --delete-branch --yes
+  [ "$status" -eq 0 ]
+  [ ! -d "$TEST_WT_PATH" ]
+  run git show-ref --verify --quiet refs/heads/--force
+  [ "$status" -eq 1 ]
+}
+
 @test "cmd_remove removes a worktree" {
   create_test_worktree "rm-me"
   [ -d "$TEST_WORKTREES_DIR/rm-me" ]

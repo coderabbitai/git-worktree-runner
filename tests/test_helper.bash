@@ -100,6 +100,14 @@ create_test_worktree() {
   TEST_WT_PATH=$(create_worktree "$TEST_WORKTREES_DIR" "" "$branch" "HEAD" "none" "1" "0")
 }
 
+# Git can store refs that its branch creation porcelain refuses to create.
+create_dash_branch_worktree() {
+  TEST_WT_PATH="$TEST_WORKTREES_DIR/sample"
+  git worktree add --quiet --detach "$TEST_WT_PATH" HEAD
+  git update-ref refs/heads/--force HEAD
+  git -C "$TEST_WT_PATH" symbolic-ref HEAD refs/heads/--force
+}
+
 # Run a function with jq discovery disabled, without hiding other dependencies.
 # Usage: without_jq <function> [args...]
 # Returns the function status; the subshell keeps discovery unchanged for callers.

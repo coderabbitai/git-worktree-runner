@@ -36,6 +36,13 @@ cmd_rename() {
     exit 1
   fi
 
+  # Git can rename a legacy dash-prefixed branch away but cannot restore
+  # its name on rollback if the worktree move fails.
+  if [[ "$old_branch" == -* || "$new_name" == -* ]]; then
+    log_error "Branch name cannot start with a dash"
+    exit 1
+  fi
+
   # Sanitize new name and construct new path
   local new_sanitized new_path
   new_sanitized=$(sanitize_branch_name "$new_name")
@@ -66,7 +73,7 @@ cmd_rename() {
   fi
 
   # Rename the branch first
-  if ! git -C "$repo_root" branch -m "$old_branch" "$new_name"; then
+  if ! git -C "$repo_root" branch -m -- "$old_branch" "$new_name"; then
     log_error "Failed to rename branch"
     exit 1
   fi
@@ -80,7 +87,7 @@ cmd_rename() {
   if ! git -C "$repo_root" worktree move "${move_args[@]}" "$old_path" "$new_path"; then
     # Rollback: rename branch back
     log_warn "Worktree move failed, rolling back branch rename..."
-    git -C "$repo_root" branch -m "$new_name" "$old_branch" 2>/dev/null || true
+    git -C "$repo_root" branch -m -- "$new_name" "$old_branch" 2>/dev/null || true
     log_error "Failed to move worktree"
     exit 1
   fi
