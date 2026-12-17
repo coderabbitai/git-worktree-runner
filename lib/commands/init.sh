@@ -21,11 +21,10 @@ if ! command -v _hooks_history_matches >/dev/null 2>&1; then
   fi
 fi
 
-# macOS normally needs stat and an ACL check for every path component. Batch
-# both for the simple case: a regular file below real, non-shared directories.
+# Batch metadata checks for a regular file below real, non-shared directories.
 # Anything else (including symlinks and sticky parents) needs the full walk.
-_init_cache_plain_path_darwin() {
-  local node="$1" metadata owner mode acl
+_init_cache_plain_path() {
+  local node="$1" metadata owner mode acl LC_ALL=C
   case "$node" in /*) ;; *) return 1 ;; esac
   while [ "$node" != / ]; do
     node="${node%/*}"
@@ -33,14 +32,26 @@ _init_cache_plain_path_darwin() {
     set -- "$node" "$@"
   done
 
-  # BSD stat uses lstat by default. Require one record per component in
-  # root-to-file order, without parsing pathnames from the output.
-  metadata=$(LC_ALL=C stat -f '%u %p' "$@") || return 1
-  acl=$(LC_ALL=C ls -lde "$@") || return 1
-  [[ "$acl" != *" allow "* ]] || return 1
+  # Both stat variants report the link itself. Linux mode bits bound ACL
+  # writes, whereas macOS needs a separate check for explicit grants.
+  case "$_config_safety_os" in
+    Linux) metadata=$(LC_ALL=C stat -c '%u %f' -- "$@") || return 1 ;;
+    Darwin)
+      metadata=$(LC_ALL=C stat -f '%u %p' "$@") || return 1
+      acl=$(LC_ALL=C ls -lde "$@") || return 1
+      [[ "$acl" != *" allow "* ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  # Require one record per component in root-to-file order.
   local remaining=$#
   while IFS=' ' read -r owner mode; do
     [ "$owner" = 0 ] || [ "$owner" = "$_config_safety_uid" ] || return 1
+    if [ "$_config_safety_os" = Linux ]; then
+      # GNU stat reports the full mode in hex, BSD stat in octal.
+      [[ "$mode" =~ ^[[:xdigit:]]{4}$ ]] || return 1
+      printf -v mode '%o' "0x$mode" || return 1
+    fi
     case "$mode" in
       40[0-7][0-7][0-7]) [ "$remaining" -gt 1 ] || return 1 ;;
       100[0-7][0-7][0-7]) [ "$remaining" -eq 1 ] || return 1 ;;
@@ -58,10 +69,9 @@ _init_cache_path_is_safe() {
   local _config_safety_uid _config_safety_os _config_safety_sticky=0
   local _config_safety_checked=()
   local _config_safety_admin_private=0
-  _config_safety_uid=$(id -u) || return 1
+  _config_safety_uid=$EUID
   _config_safety_os=$(uname -s) || return 1
-  if [ "$_config_safety_os" = Darwin ] && [ "$#" -eq 2 ] && [ -f "$2" ] &&
-    _init_cache_plain_path_darwin "$2"; then
+  if [ "$#" -eq 2 ] && [ -f "$2" ] && _init_cache_plain_path "$2"; then
     return 0
   fi
   _config_safety_path "$1" || return 1
