@@ -26,9 +26,7 @@
 
 ## Configuration Sources
 
-All configuration is stored via `git config`, making it easy to manage per-repository or globally. You can also use a `.gtrconfig` file for team-shared settings.
-
-**Configuration precedence** (highest to lowest):
+Most single-value settings use the first available value in this order.
 
 1. `git config --local` (`.git/config`) - personal overrides
 2. `.gtrconfig` (repo root) - team defaults
@@ -36,6 +34,15 @@ All configuration is stored via `git config`, making it easy to manage per-repos
 4. `git config --system` (`/etc/gitconfig`) - system defaults
 5. Environment variables
 6. Default values
+
+Some settings have their own rules.
+
+- Copy patterns combine local, `.gtrconfig`, global, and system values in that order.
+  Repeated patterns are kept only at their first occurrence.
+- For each hook phase, Git configuration commands run in Git’s read order,
+  followed by approved `.gtrconfig` commands. Identical commands run once per phase.
+- `gtr.sparse.inherit` checks worktree-specific Git configuration first, then
+  local, team, global, and system settings. It defaults to enabled.
 
 For the CLI, a bare repository's root is the bare Git directory itself, including
 when a command is run from one of its linked worktrees. `.gtrconfig`,
@@ -105,6 +112,8 @@ Create a `.gtrconfig` file in your repository root to share configuration across
 > [!TIP]
 > See `templates/.gtrconfig.example` for a complete example with all available settings.
 
+### Command trust
+
 > [!IMPORTANT]
 > Hooks and editor/AI defaults from `.gtrconfig` are executable command entries. They are ignored until you review them with `git gtr trust`; changing those entries requires re-approval.
 
@@ -115,6 +124,25 @@ This is command-definition trust: scripts, dependencies, and tools invoked by ap
 Command definitions are captured once for trust verification and consumption, with NUL-delimited records preserving multiline values. The version 4 trust format invalidates older approvals; review commands again with `git gtr trust` after upgrading.
 
 Each directory's identity includes device, inode, and birth time with nanosecond precision. Both the common Git directory and the object database directory require a known birth time. If the filesystem or `stat` implementation cannot provide either one, approval fails closed and `.gtrconfig` executable commands remain disabled.
+
+### Trust storage and verification
+
+GTR verifies approvals with `shasum -a 256`, falling back to `sha256sum`. It
+searches only `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin`. If neither works
+there, shared commands remain untrusted.
+
+You must own the trust directory and its regular marker files. Neither can
+be a symlink or writable by group or others, even if you are the group's only
+member. Ancestors and config-home symlink targets must be owned by you or root
+and protected from replacement. A writable ancestor requires the sticky bit.
+
+GTR creates the directory with mode `0700` and markers with `0600`, regardless
+of umask. It leaves unsafe permissions unchanged. If you own the directory
+and have confirmed it is not a symlink, `chmod 700 "${XDG_CONFIG_HOME:-$HOME/.config}/gtr/trusted"`
+repairs the directory alone. Check its parents and markers separately. If
+other users could have changed the store or it contains directories, FIFOs,
+or other non-regular markers, move it aside and review the commands again
+with `git gtr trust`. Changing permissions cannot validate old approvals.
 
 ---
 
@@ -211,7 +239,7 @@ git gtr new feature-xyz --from my-app --no-sparse
 ```
 
 > [!NOTE]
-> Sparse-checkout is stored per-worktree, not per-branch. "Inherit from `my-app`" means inherit the live sparse settings and worktree-specific Git config of the `my-app` *worktree*. Ambiguous duplicate-branch worktrees fall back to a full checkout instead of choosing a source arbitrarily.
+> Sparse-checkout is stored per-worktree, not per-branch. "Inherit from `my-app`" means inherit the live sparse settings and worktree-specific Git config of the `my-app` _worktree_. Ambiguous duplicate-branch worktrees fall back to a full checkout instead of choosing a source arbitrarily.
 
 ---
 
@@ -246,7 +274,7 @@ git gtr config set gtr.provider github
 ## Editor Settings
 
 ```bash
-# Default editor: antigravity, cursor, vscode, zed, or none
+# Example editor (run git gtr adapter for the full list)
 gtr.editor.default = cursor
 
 # Workspace file for VS Code/Cursor/Antigravity (relative path from worktree root)
@@ -262,6 +290,11 @@ gtr.editor.workspace = project.code-workspace
 - **Cursor**: Install from [cursor.com](https://cursor.com), enable shell command
 - **VS Code**: Install from [code.visualstudio.com](https://code.visualstudio.com), enable `code` command
 - **Zed**: Install from [zed.dev](https://zed.dev), `zed` command available automatically
+
+Other built-in editors include Emacs (`emacs`), IntelliJ IDEA (`idea`),
+Neovim (`nvim`), PyCharm (`pycharm`), Sublime Text (`sublime`), Vim (`vim`),
+WebStorm (`webstorm`), and GNU nano (`nano`). Atom (`atom`) is available
+for legacy installations.
 
 **Workspace files:**
 
@@ -290,25 +323,30 @@ editor remains responsible for its own workspace trust checks.
 
 ## AI Tool Settings
 
-```bash
-# Default AI tool: none (or antigravity, aider, auggie, claude, codex, copilot, cursor, gemini, opencode)
-gtr.ai.default = none
-```
+Run `git gtr adapter` to check which tools GTR can find. Use the adapter
+name with `git gtr ai <branch> --ai <name>` or set `gtr.ai.default` for
+future launches. The default is `none`.
 
-**Built-in AI Tool Adapters:**
+| Tool and setup                                                               | Adapter       | Executable                                       |
+| ---------------------------------------------------------------------------- | ------------- | ------------------------------------------------ |
+| [Claude Code](https://claude.com/claude-code)                                | `claude`      | `claude`                                         |
+| [Codex CLI](https://developers.openai.com/codex/cli/)                        | `codex`       | `codex`                                          |
+| [OpenCode](https://opencode.ai/docs/cli)                                     | `opencode`    | `opencode`                                       |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) | `copilot`     | `copilot`                                        |
+| [Antigravity CLI](https://antigravity.google/docs/cli/getting-started)       | `antigravity` | `agy`                                            |
+| Cursor CLI (existing installations)                                          | `cursor`      | `agent` (also tries `cursor-agent` and `cursor`) |
+| [Aider](https://aider.chat/docs/install.html)                                | `aider`       | `aider`                                          |
+| [Auggie CLI](https://docs.augmentcode.com/cli/overview)                      | `auggie`      | `auggie`                                         |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli)                    | `gemini`      | `gemini`                                         |
+| [Continue CLI](https://github.com/continuedev/continue) (legacy)             | `continue`    | `cn`                                             |
 
-| Tool                                                                                                                        | Install                                                        | Use Case                                                 | Set as Default                                  |
-| --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------- |
-| **[Antigravity CLI](https://antigravity.google/docs/cli/getting-started)**                                                   | Install from antigravity.google                                | Terminal agent paired with the Antigravity IDE           | `git gtr config set gtr.ai.default antigravity` |
-| **[Aider](https://aider.chat/docs/install.html)**                                                                            | `python -m pip install aider-install && aider-install`          | Pair programming and file editing                        | `git gtr config set gtr.ai.default aider`       |
-| **[Auggie CLI](https://docs.augmentcode.com/cli/overview)**                                                                  | `npm install -g @augmentcode/auggie`                            | Context-aware agentic CLI for automation and development | `git gtr config set gtr.ai.default auggie`      |
-| **[Claude Code](https://claude.com/claude-code)**                                                                            | Install from claude.com                                        | Terminal-native coding agent                             | `git gtr config set gtr.ai.default claude`      |
-| **[Codex CLI](https://developers.openai.com/codex/cli/reference/)**                                                          | `npm install -g @openai/codex`                                 | OpenAI coding agent                                      | `git gtr config set gtr.ai.default codex`       |
-| **[GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)**       | `npm install -g @github/copilot` or `brew install copilot-cli` | GitHub's terminal coding agent                           | `git gtr config set gtr.ai.default copilot`     |
-| **[Cursor Agent](https://cursor.com/docs/cli/installation)**                                                                 | Install the `agent` CLI from cursor.com                         | Cursor's standalone terminal agent                       | `git gtr config set gtr.ai.default cursor`      |
-| **[Gemini CLI](https://github.com/google-gemini/gemini-cli)**                                                                | `npm install -g @google/gemini-cli`                             | Open-source coding agent powered by Gemini               | `git gtr config set gtr.ai.default gemini`      |
-| **[OpenCode](https://opencode.ai)**                                                                                          | Install from opencode.ai                                       | Open-source terminal coding agent                        | `git gtr config set gtr.ai.default opencode`    |
-| **[Continue (legacy)](https://github.com/continuedev/continue)**                                                              | Existing `cn` installations only                               | Compatibility; the project is no longer maintained      | `git gtr config set gtr.ai.default continue`    |
+The `cursor` AI adapter looks for the older Cursor CLI. If you switched to
+[Grok Build CLI](https://docs.grok.com/build/whats-new), use
+`git gtr ai my-feature --ai grok` with `grok` on your `PATH`. The editor
+command `git gtr editor my-feature --editor cursor` uses the `cursor` launcher.
+
+Google [moved individual Gemini CLI users to Antigravity CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).
+The `gemini` adapter remains available for supported enterprise and API key users.
 
 Any safe executable command in `PATH` also works without a built-in adapter. For
 example, after installing [Goose](https://github.com/aaif-goose/goose) or
@@ -332,7 +370,7 @@ git gtr config set gtr.ai.default claude --global
 git gtr ai my-feature
 
 # Pass arguments to the tool
-git gtr ai my-feature -- --plan "refactor auth"
+git gtr ai my-feature --ai claude -- --continue
 ```
 
 ---
@@ -484,16 +522,20 @@ git gtr config add gtr.hook.postCd "source ./vars.sh"
 
 **Hook execution order:**
 
-| Hook         | Timing                           | Use Case                                    |
-| ------------ | -------------------------------- | ------------------------------------------- |
-| `postCreate` | After worktree creation          | Setup, install dependencies                 |
-| `preRemove`  | Before worktree deletion         | Cleanup requiring directory access          |
-| `postRemove` | After worktree deletion          | Notifications, logging                      |
-| `postCd`     | After `gtr cd`, `gtr new --cd`, or `gtr pr --cd` changes directory | Re-source environment, update shell context |
+| Hook         | Timing                                              | Use Case                                    |
+| ------------ | --------------------------------------------------- | ------------------------------------------- |
+| `postCreate` | After worktree creation                             | Setup, install dependencies                 |
+| `preRemove`  | Before worktree deletion                            | Cleanup requiring directory access          |
+| `postRemove` | After worktree deletion                             | Notifications, logging                      |
+| `postCd`     | After shell navigation or before launching an agent | Re-source environment, update shell context |
 
 > **Note:** Pre-remove hooks abort removal on failure. Use `--force` to skip failed hooks.
 >
-> **Note:** `postCd` hooks run in the **current shell** (not a subshell) so they can modify environment variables. They only run via shell integration (`gtr cd`, `gtr new --cd`, `gtr pr --cd`), not raw `git gtr` commands or `git gtr go`. Failures warn but don't undo the directory change.
+> Shell integration runs `postCd` in your current shell after `gtr cd`,
+> `gtr new --cd`, or `gtr pr --cd`. A failed hook warns and leaves you in
+> the selected directory. Agent launches (`git gtr ai`, `git gtr new --ai`,
+> and `git gtr pr --ai`) run the hooks in a subshell so the agent inherits
+> exported variables. `git gtr go` and editor launches skip these hooks.
 
 **Environment variables available in hooks:**
 

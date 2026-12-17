@@ -254,13 +254,13 @@ Renames both the worktree folder and its local branch. The remote branch
 is not renamed (push the new branch and delete the old one manually).
 
 Options:
-  --force             Force move even if worktree is locked
+  --force             Pass --force to git worktree move (unlock first)
   --yes               Skip confirmation prompts
 
 Examples:
   git gtr mv feature-wip feature-auth           # Rename worktree + branch
   git gtr rename old-name new-name              # Alias for mv
-  git gtr mv locked-wt new-name --force         # Force move if locked
+  git gtr mv old-name new-name --yes            # Skip confirmation
 EOF
 }
 
@@ -657,7 +657,7 @@ CORE COMMANDS (daily workflow):
   mv <old> <new> [--force] [--yes]
          Rename worktree and its branch
          Aliases: rename
-         --force: force move (locked worktree)
+         --force: pass --force once to git worktree move (unlock first)
          --yes: skip confirmation
          Note: Only renames local branch. Remote branch unchanged.
 

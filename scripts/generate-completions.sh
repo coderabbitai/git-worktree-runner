@@ -455,7 +455,7 @@ MIDDLE1
         ;;
       mv|rename)
         _arguments \
-          '--force[Force move even if locked]' \
+          '--force[Pass --force to git worktree move (unlock first)]' \
           '--yes[Skip confirmation]'
         ;;
       copy)
@@ -625,9 +625,9 @@ complete -c git -n '__fish_git_gtr_using_command rm' -l force -d 'Force removal 
 complete -c git -n '__fish_git_gtr_using_command rm' -l yes -d 'Non-interactive mode'
 
 # Rename command options
-complete -c git -n '__fish_git_gtr_using_command mv' -l force -d 'Force move even if locked'
+complete -c git -n '__fish_git_gtr_using_command mv' -l force -d 'Pass --force to git worktree move (unlock first)'
 complete -c git -n '__fish_git_gtr_using_command mv' -l yes -d 'Skip confirmation'
-complete -c git -n '__fish_git_gtr_using_command rename' -l force -d 'Force move even if locked'
+complete -c git -n '__fish_git_gtr_using_command rename' -l force -d 'Pass --force to git worktree move (unlock first)'
 complete -c git -n '__fish_git_gtr_using_command rename' -l yes -d 'Skip confirmation'
 
 # Copy command options

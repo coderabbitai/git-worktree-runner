@@ -180,7 +180,7 @@ _git-gtr() {
         ;;
       mv|rename)
         _arguments \
-          '--force[Force move even if locked]' \
+          '--force[Pass --force to git worktree move (unlock first)]' \
           '--yes[Skip confirmation]'
         ;;
       copy)

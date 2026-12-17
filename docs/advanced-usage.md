@@ -15,6 +15,7 @@
 - [CI/CD Integration](#cicd-integration)
 - [Multiple Worktrees Same Branch](#multiple-worktrees-same-branch)
 - [Parallel AI Development](#parallel-ai-development)
+- [Cleanup Safeguards](#cleanup-safeguards)
 - [Sparse-Checkout Inheritance](#sparse-checkout-inheritance)
 
 ---
@@ -38,8 +39,7 @@ git gtr new feature-a
 git gtr editor feature-a
 
 # Terminal 2: Review PR
-git gtr new pr/123
-git gtr editor pr/123
+git gtr pr 123 --editor
 
 # Terminal 3: Navigate to main branch (repo root)
 gtr cd 1                  # With shell integration (git gtr init)
@@ -135,34 +135,19 @@ git gtr rm ci-test --yes --delete-branch
 
 ## Multiple Worktrees Same Branch
 
-> [!TIP]
-> Git normally prevents checking out the same branch in multiple worktrees to avoid conflicts. `git gtr` supports bypassing this safety check with `--force` and `--name` flags.
-
-**Use cases:**
-
-- Splitting work across multiple AI agents on one feature
-- Testing same branch in different environments/configs
-- Running parallel CI/build processes
-- Debugging without disrupting main worktree
-
-**Risks:**
-
-- Concurrent edits in multiple worktrees can cause conflicts
-- Easy to lose work if not careful
-- Git's safety check exists for good reason
-
-### Using `--force` with `--name` (required)
+Git normally prevents checking out a branch twice. For a second checkout
+of the same branch, use `--force` with either `--name` (append a suffix) or
+`--folder` (choose the entire folder name).
 
 ```bash
-# Create multiple worktrees for same branch with descriptive names
-git gtr new feature-auth                          # Main worktree: feature-auth/
-git gtr new feature-auth --force --name backend   # Creates: feature-auth-backend/
-git gtr new feature-auth --force --name frontend  # Creates: feature-auth-frontend/
-git gtr new feature-auth --force --name tests     # Creates: feature-auth-tests/
-
-# All worktrees are on the same 'feature-auth' branch
-# The --name flag is required with --force to distinguish worktrees
+git gtr new feature-auth
+git gtr new feature-auth --force --name backend  # feature-auth-backend/
+git gtr new feature-auth --force --folder preview  # preview/
 ```
+
+All three checkouts share the same branch tip. Committing in one can leave
+the others with stale files and indexes. Use separate branches for
+[parallel edits](#parallel-ai-development).
 
 Commands that target a worktree resolve exact checked-out branch names first.
 If no branch matches, a literal folder name under the configured worktrees
@@ -187,42 +172,90 @@ removal remains prohibited. The existing `list --porcelain` format is unchanged.
 Newline-containing worktree paths require Git with NUL-delimited worktree listings;
 older Git versions reject such listings to prevent selecting a truncated path.
 
-### Best Practices
-
-- Always provide a descriptive `--name` (backend, frontend, tests, ci, etc.)
-- Only edit files in one worktree at a time
-- Commit/stash changes before switching worktrees
-- Ideal for parallel AI agents working on different parts of one feature
-- Use `git gtr list` to see all worktrees and their branches
-
 ---
 
 ## Parallel AI Development
 
-Run multiple AI agents on the same feature branch, each working on different parts:
+Open four terminals in the same clone with a default remote. Each command
+pair creates a separate branch and starts an installed agent in that worktree. Give the
+agent its task once it opens. You can also use the same agent in every terminal.
 
 ```bash
-# Terminal 1: Backend work
-git gtr new feature-auth --force --name backend
-git gtr ai feature-auth-backend -- --message "Implement API endpoints"
+# Terminal 1 — Implement sign-in
+git gtr new auth
+git gtr ai auth --ai claude
 
-# Terminal 2: Frontend work
-git gtr new feature-auth --force --name frontend
-git gtr ai feature-auth-frontend -- --message "Build UI components"
+# Terminal 2 — Build API endpoints
+git gtr new api
+git gtr ai api --ai codex
 
-# Terminal 3: Tests
-git gtr new feature-auth --force --name tests
-git gtr ai feature-auth-tests -- --message "Write integration tests"
+# Terminal 3 — Write checkout tests
+git gtr new tests
+git gtr ai tests --ai opencode
 
-# All agents commit to the same feature-auth branch
+# Terminal 4 — Refactor UI components
+git gtr new ui
+git gtr ai ui --ai copilot
 ```
 
-**Workflow tips:**
+Run `git gtr list` to see the paths or `git gtr run api git status -sb`
+to inspect one branch. Review and merge the changes from each branch
+separately. Worktrees on the same machine can still share resources such
+as ports and databases.
 
-1. **Divide by directory** - Have each agent focus on non-overlapping directories (e.g., `src/api/`, `src/components/`, `tests/`)
-2. **Frequent commits** - Each agent should commit frequently to avoid conflicts
-3. **Pull before push** - Have agents pull changes from others before pushing
-4. **Use descriptive names** - Make it clear what each worktree is for
+---
+
+## Cleanup Safeguards
+
+### Removal previews
+
+`git gtr rm --dry-run` (`-n`) shows each worktree's path, branch or detached
+HEAD, tracked changes, untracked files, and lock status. It skips removal,
+branch deletion, and the `preRemove` and `postRemove` hooks. Hook approvals
+stay unchanged. An invalid target makes the command exit nonzero after it
+reports the remaining valid targets.
+
+Before reading status, the preview verifies the worktree registration and
+checks Git configuration for the target and its initialized submodules,
+including worktree-specific settings and included files. It uses the target's
+own index and disables optional index writes. The preview sets
+[`core.fsmonitor=false`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor)
+to disable filesystem monitoring on Git 2.36 and later. Older versions may
+try to run `false` as a hook, and versions before 2.26 may miss changes.
+Git can still run configured clean or process filters, which may write their
+own state. Other Git restrictions and hook failures can prevent actual removal.
+
+- Modified tracked files block removal without `--force`. A locked worktree
+  remains blocked even with GTR's single `--force`.
+- The preview shows untracked files even when `status.showUntrackedFiles=no`
+  hides them. With that setting Git can delete them without `--force`.
+  Ignored files can also be lost during removal.
+- With `--delete-branch`, the preview counts branch commits unreachable from
+  the default base selected by `new`. It checks the local remote-tracking ref
+  first, then the corresponding local branch, without fetching. Missing refs
+  or incomplete history produce an unknown count. Remote-tracking refs can
+  be stale, and squash merges or rebases can change commit identities. The
+  count alone cannot tell you whether the changes were merged.
+
+### PR and MR cleanup
+
+`git gtr clean --merged --closed --dry-run` checks registered worktrees
+without pruning, fetching, running removal hooks, or deleting empty folders.
+The preview works even if the configured base directory is missing. Actual
+PR/MR removal waits until that directory exists. Avoid moving or replacing
+worktrees during cleanup because Git removes by path.
+
+PR/MR cleanup reports each retained branch and preserves its reflog and
+configuration. Git's [expected-tip check](https://git-scm.com/docs/git-update-ref)
+cannot also guard against concurrent checkouts, and
+[`git branch -D`](https://git-scm.com/docs/git-branch) lacks that tip check.
+Review branch tips and coordinate other Git operations before deleting branches
+separately. `--force` can discard local changes but still checks the provider
+tip and protects active worktrees.
+
+Git skips locked entries when pruning. If a locked worktree's directory is
+missing, `git gtr clean` offers to unlock and prune that entry. Either `--force`
+or `--yes` confirms automatically. Check for unmounted drives before proceeding.
 
 ---
 
