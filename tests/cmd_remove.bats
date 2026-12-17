@@ -21,6 +21,26 @@ teardown() {
   [ "$status" -eq 1 ]
 }
 
+@test "rm preserves the replacement when a pre-remove hook reuses the branch name" {
+  create_dash_branch_worktree
+  git commit --allow-empty --quiet -m replacement
+  git config gtr.hook.preRemove 'git checkout --quiet --detach && git update-ref refs/heads/--force "$(git -C "$REPO_ROOT" rev-parse HEAD)"'
+
+  run "$PROJECT_ROOT/bin/gtr" rm sample --delete-branch --yes
+  [ "$status" -ne 0 ]
+  [ -d "$TEST_WT_PATH" ]
+  [ "$(git rev-parse --verify refs/heads/--force)" = "$(git rev-parse HEAD)" ]
+}
+
+@test "rm keeps a branch advanced by the pre-remove hook" {
+  create_test_worktree retained
+  git config gtr.hook.preRemove 'git commit --quiet --allow-empty -m advanced'
+  run "$PROJECT_ROOT/bin/gtr" rm retained --delete-branch --yes
+  [ "$status" -ne 0 ]
+  [ ! -d "$TEST_WT_PATH" ]
+  [ "$(git log -1 --format=%s refs/heads/retained)" = advanced ]
+}
+
 @test "cmd_remove removes a worktree" {
   create_test_worktree "rm-me"
   [ -d "$TEST_WORKTREES_DIR/rm-me" ]

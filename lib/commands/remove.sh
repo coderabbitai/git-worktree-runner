@@ -53,6 +53,12 @@ cmd_remove() {
 
     log_step "Removing worktree: $(basename "$worktree_path")"
 
+    # A pre-remove hook can switch branches or reuse the original name.
+    local selected_tip=""
+    if [ "$delete_branch" -eq 1 ] && [ -n "$branch_name" ]; then
+      selected_tip=$(git -C "$worktree_path" rev-parse --verify HEAD 2>/dev/null) || selected_tip=""
+    fi
+
     # Run pre-remove hooks (abort on failure unless --force)
     if ! run_hooks_in preRemove "$worktree_path" \
       REPO_ROOT="$repo_root" \
@@ -67,6 +73,13 @@ cmd_remove() {
       fi
     fi
 
+    if [ "$delete_branch" -eq 1 ] && [ -n "$branch_name" ] &&
+       [ "$(git -C "$worktree_path" symbolic-ref -q HEAD 2>/dev/null)" != "refs/heads/$branch_name" ]; then
+      log_error "Worktree branch changed before removal: $branch_name"
+      had_failure=1
+      continue
+    fi
+
     # Remove the worktree
     if ! remove_worktree "$worktree_path" "$force"; then
       had_failure=1
@@ -77,7 +90,10 @@ cmd_remove() {
     if [ -n "$branch_name" ]; then
       if [ "$delete_branch" -eq 1 ]; then
         if [ "$yes_mode" -eq 1 ] || prompt_yes_no "Also delete branch '$branch_name'?"; then
-          if git branch -D -- "$branch_name" 2>/dev/null; then
+          if [ -z "$selected_tip" ] || [ "$(git show-ref --verify --hash "refs/heads/$branch_name" 2>/dev/null)" != "$selected_tip" ]; then
+            log_warn "Branch changed before deletion, keeping: $branch_name"
+            had_failure=1
+          elif git branch -D -- "$branch_name" 2>/dev/null; then
             log_info "Branch deleted: $branch_name"
           else
             log_warn "Could not delete branch: $branch_name"
