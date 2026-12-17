@@ -23,6 +23,18 @@ _cmd_create_capture_stdout() {
   cmd_create "$@" > "$stdout_file"
 }
 
+@test "new --from-current uses a dash-prefixed local branch ahead of its remote" {
+  git remote add origin "$TEST_REPO"
+  git update-ref refs/remotes/origin/--force HEAD
+  create_dash_branch_worktree
+  cd "$TEST_WT_PATH"
+  git commit --quiet --allow-empty -m local
+
+  run "$PROJECT_ROOT/bin/gtr" new chosen --from-current --no-fetch --yes
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse refs/heads/chosen)" = "$(git rev-parse HEAD)" ]
+}
+
 @test "new without remotes starts from HEAD without fetching and reports success once" {
   run "$PROJECT_ROOT/bin/gtr" new offline
   [ "$status" -eq 0 ]

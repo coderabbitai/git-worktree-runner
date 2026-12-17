@@ -12,6 +12,18 @@ teardown() {
   teardown_integration_repo
 }
 
+@test "mv refuses a dash-prefixed branch before renaming the main checkout" {
+  local original
+  original=$(git symbolic-ref HEAD)
+  create_dash_branch_worktree
+
+  run "$PROJECT_ROOT/bin/gtr" mv sample moved --yes
+  [ "$status" -ne 0 ]
+  [ "$(git symbolic-ref HEAD)" = "$original" ]
+  [ "$(git -C "$TEST_WT_PATH" symbolic-ref HEAD)" = refs/heads/--force ]
+  ! git show-ref --verify --quiet refs/heads/moved
+}
+
 # Exercise the printed command as shell input without ever invoking a real push.
 assert_rename_push_suggestion() {
   local old_branch="$1" new_branch="$2" rename_command="${3:-mv}"

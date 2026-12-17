@@ -56,6 +56,9 @@ _create_resolve_from_ref() {
       if [ -z "$from_ref" ] || [ "$from_ref" = "HEAD" ]; then
         log_warn "Currently in detached HEAD state - falling back to default branch"
         from_ref="$remote/$(resolve_default_branch "$repo_root" "$remote")"
+      elif [[ "$from_ref" == -* ]]; then
+        # Keep rev-parse on the local tip even for a name that looks like a flag.
+        from_ref="refs/heads/$from_ref"
       fi
     else
       from_ref="$remote/$(resolve_default_branch "$repo_root" "$remote")"
