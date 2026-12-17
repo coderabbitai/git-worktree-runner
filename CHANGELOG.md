@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-17
+
+### Fixed
+
+- `git gtr new` and the PR checkout fallback now require a named Git remote when fetching from a shared default. Use `git remote add` to configure the remote first.
+- For existing branches with names starting with a dash, `new --from-current` uses the local tip, `rm --delete-branch` targets the selected branch, and `mv` refuses the rename before changing either checkout.
+- `rm --delete-branch` stops if a pre-remove hook switches branches and keeps the branch if its tip changes before deletion.
+
 ## [3.3.1] - 2026-12-17
 
 ### Changed
@@ -398,7 +406,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 - Improved base directory resolution logic to distinguish `.` (repo root), `./path` (repo-internal) from other relative values (sibling directories)
 
-[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.3.1...HEAD
+[Unreleased]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.3.2...HEAD
+[3.3.2]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.3.1...v3.3.2
 [3.3.1]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/coderabbitai/git-worktree-runner/compare/v3.2.1...v3.2.2
