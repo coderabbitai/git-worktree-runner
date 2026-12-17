@@ -21,6 +21,37 @@ if ! command -v _hooks_history_matches >/dev/null 2>&1; then
   fi
 fi
 
+# macOS normally needs stat and an ACL check for every path component. Batch
+# both for the simple case: a regular file below real, non-shared directories.
+# Anything else (including symlinks and sticky parents) needs the full walk.
+_init_cache_plain_path_darwin() {
+  local node="$1" metadata owner mode acl
+  case "$node" in /*) ;; *) return 1 ;; esac
+  while [ "$node" != / ]; do
+    node="${node%/*}"
+    node="${node:-/}"
+    set -- "$node" "$@"
+  done
+
+  # BSD stat uses lstat by default. Require one record per component in
+  # root-to-file order, without parsing pathnames from the output.
+  metadata=$(LC_ALL=C stat -f '%u %p' "$@") || return 1
+  acl=$(LC_ALL=C ls -lde "$@") || return 1
+  [[ "$acl" != *" allow "* ]] || return 1
+  local remaining=$#
+  while IFS=' ' read -r owner mode; do
+    [ "$owner" = 0 ] || [ "$owner" = "$_config_safety_uid" ] || return 1
+    case "$mode" in
+      40[0-7][0-7][0-7]) [ "$remaining" -gt 1 ] || return 1 ;;
+      100[0-7][0-7][0-7]) [ "$remaining" -eq 1 ] || return 1 ;;
+      *) return 1 ;;
+    esac
+    [ "$((8#$mode & 8#22))" -eq 0 ] || return 1
+    remaining=$((remaining - 1))
+  done <<< "$metadata"
+  [ "$remaining" -eq 0 ]
+}
+
 # Cache contents are executable code. Reuse the config validator's component
 # walk so safe XDG symlinks work without hiding writable link parents/targets.
 _init_cache_path_is_safe() {
@@ -29,6 +60,10 @@ _init_cache_path_is_safe() {
   local _config_safety_admin_private=0
   _config_safety_uid=$(id -u) || return 1
   _config_safety_os=$(uname -s) || return 1
+  if [ "$_config_safety_os" = Darwin ] && [ "$#" -eq 2 ] && [ -f "$2" ] &&
+    _init_cache_plain_path_darwin "$2"; then
+    return 0
+  fi
   _config_safety_path "$1" || return 1
   # Sticky ancestors can protect existing owned entries (e.g. under /tmp),
   # but the cache directory itself must not be writable by other users.

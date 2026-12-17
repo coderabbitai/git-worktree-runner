@@ -186,6 +186,8 @@ the selected registered path even when branch names or detached labels repeat.
 
 `git gtr init <shell>` reuses cached output only when both the installed version and shell integration schema match. Keep the invocation in your shell configuration so upgrades refresh the helpers automatically. If your existing setup sources a cache file directly or checks a hard-coded `init=` value, replace it with the [setup instructions](../README.md#git-gtr-go-branch), then restart your shell or run the matching setup command in the current shell. Upgrades to the v4 trust format require reviewing commands again with `git gtr trust`.
 
+Shell startup can run in any directory. GTR generates the helpers without loading repository settings. The helpers check Git configuration when they use it, including before running `postCd` hooks.
+
 The cache lives under `${XDG_CACHE_HOME:-$HOME/.cache}/gtr/`. New cache directories and files are private to your user. Each invocation checks ownership and write permissions, including parent directories and any XDG symlink targets. If the location is unsafe or unavailable, `git gtr init` returns fresh shell integration without reading or updating that cache.
 
 ## run

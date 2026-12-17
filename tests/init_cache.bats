@@ -17,9 +17,35 @@ teardown() {
 }
 
 seed_cache_payload() {
+  export GTR_INIT_CACHE_VERSION=10
   mkdir -p "$XDG_CACHE_HOME/gtr"
   printf '%s\n%s\n' '# gtr-cache: version=test init=10 func=gtr shell=bash' \
     'touch "$XDG_CACHE_HOME/executed"' > "$XDG_CACHE_HOME/gtr/init-gtr.bash"
+}
+
+@test "batched macOS checks require a complete private path and no ACL grants" {
+  local _config_safety_uid=501 file="/cache dir/init" records grants=""
+  # Exercise the fast path even on Linux and under CI's sticky temp directory.
+  stat() {
+    [ "$#" -eq 5 ] && [ "$3" = / ] && [ "$4" = "/cache dir" ] && [ "$5" = "$file" ] || return 1
+    printf '%s\n' "$records"
+  }
+  ls() {
+    [ "$#" -eq 4 ] && [ "$2" = / ] && [ "$3" = "/cache dir" ] && [ "$4" = "$file" ] || return 1
+    printf '%s\n' "$grants"
+  }
+  local safe=$'0 40755\n501 40700\n501 100600'
+  records="$safe"
+  _init_cache_plain_path_darwin "$file"
+  for records in "${safe#*$'\n'}" "${safe/40700/120755}" "${safe/40700/40775}" \
+    "${safe/100600/100606}" "${safe/501/502}" "${safe/100600/10600}"; do
+    run _init_cache_plain_path_darwin "$file"
+    [ "$status" -ne 0 ]
+  done
+  records="$safe"
+  grants=' 0: everyone allow add_file'
+  run _init_cache_plain_path_darwin "$file"
+  [ "$status" -ne 0 ]
 }
 
 assert_cache_bypassed() {
@@ -261,7 +287,7 @@ assert_cache_bypassed() {
   for rejected in "$XDG_CACHE_HOME/gtr" "$XDG_CACHE_HOME/gtr/init-gtr.bash"; do
     # Exercise foreign ownership without requiring chown privileges in CI.
     stat() {
-      if [ "${!#}" = "$rejected" ]; then
+      if [[ " $* " == *" $rejected "* ]]; then
         printf '123456789 700\n'
       else
         command stat "$@"

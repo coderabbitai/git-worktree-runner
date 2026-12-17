@@ -15,6 +15,38 @@ teardown() {
   rm -rf "$INIT_CACHE_TEST_ROOT"
 }
 
+@test "CLI init generates and reuses helpers without querying Git" {
+  # Invoke the executable directly so the outer Git subcommand lookup doesn't
+  # count. Record calls even if the CLI swallows a failed config lookup.
+  cat > "$INIT_CACHE_TEST_ROOT/git" <<'SH'
+#!/bin/sh
+echo "$*" >> "$XDG_CACHE_HOME.git-calls"
+exit 1
+SH
+  chmod +x "$INIT_CACHE_TEST_ROOT/git"
+  export PATH="$INIT_CACHE_TEST_ROOT:$PATH"
+  local shell_name expected
+  for shell_name in bash zsh fish; do
+    expected=$("_init_$shell_name" | sed 's/__FUNC__/gwtr/g')
+    run "$PROJECT_ROOT/bin/git-gtr" init "$shell_name" --as gwtr
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ]
+    run "$PROJECT_ROOT/bin/git-gtr" init "$shell_name" --as gwtr
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ]
+  done
+  [ ! -e "$XDG_CACHE_HOME.git-calls" ]
+}
+
+@test "CLI init handles help and invalid arguments on the startup path" {
+  run "$PROJECT_ROOT/bin/git-gtr" init --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Usage: git gtr init"* ]]
+  run "$PROJECT_ROOT/bin/git-gtr" init zsh --as invalid-name
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Invalid function name"* ]]
+}
+
 run_generated_bash_wrapper_completion() {
   local wrapper_name="$1"
   local comp_line="$2"
