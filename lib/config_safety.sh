@@ -26,23 +26,70 @@ _config_safety_acl_check() {
   return 0
 }
 
+# Homebrew creates its prefix, including the etc/ directory holding Git's system
+# config, as <user>:admin with group write. That grants nothing to another
+# account when admin (GID 80) holds only this user and root. Accept only that
+# group, only on macOS, and only when the local node is the sole directory
+# search path: network accounts can hold GID 80 without appearing locally.
+# Computed groups such as "everyone" list no members, so no other group
+# qualifies. Nested groups, GUID or name members that do not resolve to this
+# user or root, duplicate GIDs, and lookup failures fail closed.
+# Usage: _config_safety_group_private <gid>
+_config_safety_group_private() {
+  local gid="$1" output members kind member uid count=0
+  [ "$_config_safety_os" = Darwin ] && [ "$gid" = 80 ] || return 1
+  [ "$_config_safety_admin_private" != 1 ] || return 0
+  output=$(dscl /Search -read / CSPSearchPath 2>/dev/null) || return 1
+  [ "$output" = 'CSPSearchPath: /Local/Default' ] || return 1
+  output=$(set -o pipefail; dscl . -list /Groups PrimaryGroupID 2>/dev/null |
+    awk '$NF == 80 { print $1 }') || return 1
+  [ "$output" = admin ] || return 1
+  # Values may continue on indented lines; nested groups can admit anyone.
+  members=$(set -o pipefail; dscl . -read /Groups/admin 2>/dev/null | awk '
+    /^[^ ]/ { key = $1; $1 = "" }
+    key == "NestedGroups:" { nested = 1 }
+    key == "GroupMembership:" { for (i = 1; i <= NF; i++) if ($i != "") print "name " $i }
+    key == "GroupMembers:" { for (i = 1; i <= NF; i++) if ($i != "") print "guid " $i }
+    END { exit nested }') || return 1
+  output=$(set -o pipefail; dscl . -list /Users PrimaryGroupID 2>/dev/null |
+    awk '$NF == 80 { print "name " $1 }') || return 1
+  members="$members"$'\n'"$output"
+  while IFS=' ' read -r kind member; do
+    case "$kind" in
+      '') continue ;;
+      name) uid=$(id -u -- "$member" 2>/dev/null) || return 1 ;;
+      guid)
+        uid=$(dsmemberutil getid -X "$member" 2>/dev/null) || return 1
+        case "$uid" in 'uid: '*) uid="${uid#uid: }" ;; *) return 1 ;; esac
+        ;;
+      *) return 1 ;;
+    esac
+    [ "$uid" = 0 ] || [ "$uid" = "$_config_safety_uid" ] || return 1
+    count=$((count + 1))
+  done < <(printf '%s\n' "$members")
+  [ "$count" -gt 0 ] || return 1
+  _config_safety_admin_private=1
+}
+
 # Check a single path component without following symlinks. The caller walks
 # both the link's parent chain and its target. Dynamic locals belong to
 # _gtr_config_check; never accept a caller-supplied cached validation result.
 _config_safety_node() {
-  local path="$1" metadata owner mode cached acl
+  local path="$1" metadata owner group mode cached acl
   _config_safety_sticky=0
   for cached in "${_config_safety_checked[@]}"; do
     [ "$cached" != "$path" ] || return 0
   done
   # Bash 3.2 needs the guards inside $(...) to suppress inherited ERR traps.
-  metadata=$(LC_ALL=C stat -c '%u %a' -- "$path" 2>/dev/null ||
-    LC_ALL=C stat -f '%u %p' -- "$path" 2>/dev/null || exit 1) ||
+  metadata=$(LC_ALL=C stat -c '%u %g %a' -- "$path" 2>/dev/null ||
+    LC_ALL=C stat -f '%u %g %p' -- "$path" 2>/dev/null || exit 1) ||
     { _config_safety_error "$path" 'cannot inspect permissions'; return 1; }
   owner="${metadata%% *}"
-  mode="${metadata#* }"
-  case "$owner:$mode" in
-    *[!0-9:]*|:*) _config_safety_error "$path" 'unknown ownership or permissions'; return 1 ;;
+  group="${metadata#* }"
+  mode="${group#* }"
+  group="${group%% *}"
+  case "$owner:$group:$mode" in
+    *[!0-9:]*|:*|*::*) _config_safety_error "$path" 'unknown ownership or permissions'; return 1 ;;
   esac
   case "$mode" in
     ''|*[!0-7]*) _config_safety_error "$path" 'unknown permissions'; return 1 ;;
@@ -60,6 +107,8 @@ _config_safety_node() {
     # owned by this user/root. Missing children are handled separately below.
     if [ -d "$path" ] && [ "$((8#$mode & 01000))" -ne 0 ]; then
       _config_safety_sticky=1
+    elif [ "$((8#$mode & 0002))" -eq 0 ] && _config_safety_group_private "$group"; then
+      :
     else
       _config_safety_error "$path" 'writable by group or other users'; return 1
     fi
@@ -120,6 +169,7 @@ _config_safety_path() {
 _gtr_config_check() {
   local _config_safety_uid _config_safety_os _config_safety_sticky=0
   local _config_safety_checked=()
+  local _config_safety_admin_private=0
   local origin entry path key value root include_dir complete=0
   _config_safety_uid=$(id -u) || return 1
   _config_safety_os=$(uname -s) || return 1

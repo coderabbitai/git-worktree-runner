@@ -17,6 +17,34 @@ setup() {
   git config gtr.worktrees.dir "$SAFETY_FIXTURE/attacker destination"
   git config gtr.hook.postCreate 'printf executed > "$SAFETY_MARKER"'
   git config gtr.hook.postCd 'printf executed > "$SAFETY_MARKER"'
+  # macOS admin-group lookups go through dscl and dsmemberutil; pin them so
+  # host accounts cannot change results. By default admin also admits "nobody".
+  export SAFETY_DSCL_SEARCH="CSPSearchPath: /Local/Default"
+  export SAFETY_DSCL_GROUPS="admin 80"
+  export SAFETY_DSCL_RECORD="GroupMembership: root nobody"
+  export SAFETY_DSCL_USERS="" SAFETY_DSCL_USERS_FAIL="" SAFETY_GUIDS=""
+  mkdir "$SAFETY_FIXTURE/bin"
+  cat > "$SAFETY_FIXTURE/bin/dscl" <<'STUB'
+#!/bin/sh
+case "$*" in
+  '/Search -read / CSPSearchPath') printf '%s\n' "$SAFETY_DSCL_SEARCH" ;;
+  '. -list /Groups PrimaryGroupID') printf '%s\n' "$SAFETY_DSCL_GROUPS" ;;
+  '. -read /Groups/admin') printf '%s\n' "$SAFETY_DSCL_RECORD" ;;
+  '. -list /Users PrimaryGroupID')
+    [ -z "$SAFETY_DSCL_USERS_FAIL" ] || exit 56
+    printf '%s\n' "$SAFETY_DSCL_USERS"
+    ;;
+  *) exit 56 ;;
+esac
+STUB
+  # SAFETY_GUIDS holds "<guid>=<dsmemberutil output>" lines.
+  cat > "$SAFETY_FIXTURE/bin/dsmemberutil" <<'STUB'
+#!/bin/sh
+[ "$1 $2" = "getid -X" ] || exit 1
+printf '%s\n' "$SAFETY_GUIDS" | sed -n "s/^$3=//p" | grep . || echo 'id not found'
+STUB
+  chmod +x "$SAFETY_FIXTURE/bin/dscl" "$SAFETY_FIXTURE/bin/dsmemberutil"
+  export PATH="$SAFETY_FIXTURE/bin:$PATH"
 }
 
 teardown() {
@@ -82,6 +110,120 @@ assert_unsafe_shell_blocked() {
 @test "a read-only config in a group-writable Git directory is rejected" {
   chmod 0600 "$TEST_REPO/.git/config"
   chmod 0770 "$TEST_REPO/.git"
+  assert_unsafe_create_blocked
+}
+
+# Darwin only: the admin exception models Homebrew's <user>:admin prefix.
+# Make the config group-writable by admin, with admin holding root and this user.
+use_private_admin_config() {
+  [ "$(uname -s)" = Darwin ] || skip "macOS directory services"
+  chgrp admin "$TEST_REPO/.git/config" 2>/dev/null || skip "current user cannot use the admin group"
+  chmod 0660 "$TEST_REPO/.git/config"
+  export SAFETY_DSCL_RECORD="GroupMembership: root $(id -un)"
+}
+
+assert_private_admin_create_allowed() {
+  run "$PROJECT_ROOT/bin/gtr" new private-admin --from HEAD --no-fetch --no-copy
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SAFETY_MARKER")" = executed ]
+}
+
+@test "macOS admin-writable config is allowed when admin holds only this user and root" {
+  use_private_admin_config
+  export SAFETY_DSCL_USERS="$(id -un) 80"
+  export SAFETY_DSCL_RECORD="$SAFETY_DSCL_RECORD"$'\n'"GroupMembers: GUID-ROOT GUID-SELF"
+  export SAFETY_GUIDS="GUID-ROOT=uid: 0"$'\n'"GUID-SELF=uid: $(id -u)"
+  assert_private_admin_create_allowed
+}
+
+@test "macOS admin membership may continue on indented lines" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="GroupMembership:"$'\n'" root"$'\n'" $(id -un)"
+  assert_private_admin_create_allowed
+}
+
+@test "generated helpers allow the same private admin group as the CLI" {
+  use_private_admin_config
+  "$PROJECT_ROOT/bin/gtr" init bash > "$SAFETY_FIXTURE/init"
+  export SAFETY_INIT="$SAFETY_FIXTURE/init" SAFETY_REPO="$TEST_REPO"
+  run bash -c 'source "$SAFETY_INIT"; gtr_run_post_cd_hooks "$SAFETY_REPO"'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SAFETY_MARKER")" = executed ]
+}
+
+@test "macOS admin with another named member is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="GroupMembership: root $(id -un) nobody"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin with another primary-group user is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_USERS="$(id -un) 80"$'\n'"nobody 80"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin with another member listed only by GUID is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="$SAFETY_DSCL_RECORD"$'\n'"GroupMembers: GUID-OTHER"
+  export SAFETY_GUIDS="GUID-OTHER=uid: 4242"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin GUID members that do not resolve to a user are rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="$SAFETY_DSCL_RECORD"$'\n'"GroupMembers: GUID-GROUP GUID-MISSING"
+  export SAFETY_GUIDS="GUID-GROUP=gid: 80"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin with nested groups is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="$SAFETY_DSCL_RECORD"$'\n'"NestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin with an unresolvable member is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="GroupMembership: root $(id -un) gtr-no-such-user"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin GID shared with another local group is rejected" {
+  use_private_admin_config
+  export SAFETY_DSCL_GROUPS="admin 80"$'\n'"other 80"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin exception requires the local node as the only search path" {
+  use_private_admin_config
+  export SAFETY_DSCL_SEARCH="CSPSearchPath:"$'\n'" /Local/Default"$'\n'" /Active Directory/EXAMPLE/All Domains"
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin exception rejects a failed primary-group user lookup" {
+  use_private_admin_config
+  export SAFETY_DSCL_USERS_FAIL=1
+  assert_unsafe_create_blocked
+}
+
+@test "macOS admin exception rejects an empty member list" {
+  use_private_admin_config
+  export SAFETY_DSCL_RECORD="RecordName: admin"
+  assert_unsafe_create_blocked
+}
+
+@test "a private macOS group other than admin is still rejected" {
+  [ "$(uname -s)" = Darwin ] || skip "macOS directory services"
+  chgrp everyone "$TEST_REPO/.git/config" 2>/dev/null || skip "cannot use the everyone group"
+  chmod 0660 "$TEST_REPO/.git/config"
+  export SAFETY_DSCL_GROUPS="everyone 12"
+  assert_unsafe_create_blocked
+}
+
+@test "a private admin group does not excuse world-writable config" {
+  use_private_admin_config
+  chmod 0666 "$TEST_REPO/.git/config"
   assert_unsafe_create_blocked
 }
 

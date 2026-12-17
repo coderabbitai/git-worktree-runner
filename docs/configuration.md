@@ -59,8 +59,13 @@ replaced by other users. The check includes local, global, system, and linked
 worktree configuration, included files, symlinks, and parent directories. It
 rejects group/other write permissions and, on macOS, write-capable ACL grants.
 Trusted-owner sticky directories such as `/tmp` are allowed when they protect
-an existing entry owned by the current user or root. Unreadable permissions or
-configuration fail closed.
+an existing entry owned by the current user or root. On macOS, write access for
+the `admin` group is allowed when `admin` holds only the current user and root
+and the Mac uses no network directory. This covers Homebrew's `<user>:admin`
+prefix (for example `/opt/homebrew/etc`, which holds Homebrew Git's system
+config) on a single-user Mac. Any other admin member, nested group, or other
+group keeps the path unsafe. Unreadable
+permissions or configuration fail closed.
 
 An unsafe source stops the command before GTR creates a worktree, honors a
 configured destination, or launches configured commands. Hook dispatch and

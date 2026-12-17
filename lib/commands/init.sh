@@ -26,6 +26,7 @@ fi
 _init_cache_path_is_safe() {
   local _config_safety_uid _config_safety_os _config_safety_sticky=0
   local _config_safety_checked=()
+  local _config_safety_admin_private=0
   _config_safety_uid=$(id -u) || return 1
   _config_safety_os=$(uname -s) || return 1
   _config_safety_path "$1" || return 1
@@ -155,8 +156,8 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 21 reads cd completion candidates directly from Git.
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-21}"
+  # Schema 22 accepts a group-writable Homebrew prefix when admin is private.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-22}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
@@ -181,7 +182,7 @@ cmd_init() {
 # functions keeps cached integration independent of the installation pathname.
 _init_emit_config_safety_helper() {
   local shell_name="$1" validator
-  validator=$(typeset -f _config_safety_error _config_safety_acl_check _config_safety_node _config_safety_path _gtr_config_check)
+  validator=$(typeset -f _config_safety_error _config_safety_acl_check _config_safety_group_private _config_safety_node _config_safety_path _gtr_config_check)
   validator="$validator"$'\n_gtr_config_check'
   if [ "$shell_name" = fish ]; then
     validator=$(printf '%s' "$validator" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")

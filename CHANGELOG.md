@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, Homebrew Git no longer stops every command with "Unsafe Git configuration: /opt/homebrew/etc". Paths writable by the `admin` group are accepted when `admin` holds only the current user and root and the Mac uses no network directory; any other member, nested group, or other group is still rejected.
+
 ## [3.2.1] - 2026-12-16
 
 ### Fixed
