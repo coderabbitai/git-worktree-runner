@@ -307,6 +307,25 @@ _cmd_create_capture_stdout() {
   [ -z "$output" ]
 }
 
+@test "cmd_create does not fetch a repository path from untrusted defaults.remote" {
+  local source="$BATS_TEST_TMPDIR/other" tip
+  git init --quiet "$source"
+  git -C "$source" -c user.name=Fixture -c user.email=test@example.invalid \
+    -c commit.gpgsign=false commit --quiet --allow-empty -m "unrelated history"
+  tip=$(git -C "$source" rev-parse HEAD)
+  git config -f .gtrconfig defaults.remote "$source"
+  git add .gtrconfig
+  git commit --quiet -m "shared defaults"
+  printf '%s\n' "prior" > .git/FETCH_HEAD
+
+  run "$PROJECT_ROOT/bin/gtr" new local-base --from HEAD --no-copy --no-hooks --yes
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse refs/heads/local-base)" = "$(git rev-parse HEAD)" ]
+  [ "$(cat .git/FETCH_HEAD)" = prior ]
+  run git cat-file -e "$tip"
+  [ "$status" -ne 0 ]
+}
+
 @test "cmd_create fetches the configured remote from untrusted defaults.remote" {
   git remote add upstream "$TEST_REPO"
   git branch remote-source HEAD

@@ -30,6 +30,16 @@ teardown() {
   rm -rf "$TEST_REMOTE_REPO" "$TEST_OTHER_REMOTE_ROOT" "$TEST_MOCK_BIN"
 }
 
+@test "pr fallback refuses an unconfigured default fetch source when the base URL is missing" {
+  git config -f .gtrconfig defaults.remote "$TEST_REMOTE_REPO"
+  _pr_base_repo_url() { return 1; }
+  _pr_gh_supports_worktree() { return 1; }
+  run cmd_pr 123 --no-copy --no-hooks --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No configured remote"* ]]
+  [ ! -f .git/FETCH_HEAD ]
+}
+
 # Interleave real fetches in the invoking worktree, or fail after writing the
 # PR ref, before cmd_pr can inspect its result. No sleeps or GitHub access.
 # Installs a Git wrapper in TEST_MOCK_BIN and exports the real Git path and log.

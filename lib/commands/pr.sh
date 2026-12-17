@@ -400,6 +400,10 @@ cmd_pr() {
   fi
 
   if [ "$native_checkout" -eq 0 ]; then
+    if [ -z "$remote_arg" ] && [ -z "$base_repo_url" ] && ! _has_fetch_remote "$remote"; then
+      log_error "No configured remote for the pull request"
+      return 1
+    fi
     log_step "Fetching pull request #$pr_number..."
     local fetch_oid
     fetch_oid=$(_pr_fetch_commit "$fetch_source" "$pr_number") || exit 1

@@ -205,6 +205,12 @@ resolve_default_remote() {
   cfg_default "gtr.defaultRemote" "GTR_DEFAULT_REMOTE" "origin"
 }
 
+# A shared default may select a named remote, never supply its transport.
+# Git otherwise treats an unknown name as a path, URL or remote helper.
+_has_fetch_remote() {
+  git config --get "remote.$1.url" . >/dev/null 2>&1
+}
+
 # Resolve the default branch name
 # Usage: resolve_default_branch [repo_root] [remote]
 resolve_default_branch() {
@@ -1069,8 +1075,9 @@ _create_worktree_into() {
 
   if [ "$skip_fetch" -eq 0 ]; then
     log_step "Fetching remote branches..."
-    # Shared config can supply the remote; keep it out of option parsing.
-    git fetch -- "$remote" 2>/dev/null || log_warn "Could not fetch from $remote"
+    if ! _has_fetch_remote "$remote" || ! git fetch -- "$remote" 2>/dev/null; then
+      log_warn "Could not fetch from $remote"
+    fi
   fi
 
   _check_branch_refs "$branch_name" "$remote"
