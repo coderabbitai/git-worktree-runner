@@ -28,42 +28,20 @@ _post_create_copy() {
   fi
 }
 
-# Show next steps after worktree creation (resolves collisions for --folder overrides)
-# Usage: _post_create_next_steps branch_name folder_name folder_override repo_root base_dir prefix
-# shellcheck disable=SC2154  # _ctx_* set by resolve_target/unpack_target
+# Never let a duplicate branch or shadowed folder redirect the suggested commands.
 _post_create_next_steps() {
-  local branch_name="$1" folder_name="$2" folder_override="$3"
-  local repo_root="$4" base_dir="$5" prefix="$6"
-
   local next_steps_id
-  if [ -n "$folder_override" ]; then
-    local resolve_result created="$base_dir/$prefix$folder_name"
-    if resolve_result=$(resolve_target "$folder_name" "$repo_root" "$base_dir" "$prefix" 2>/dev/null); then
-      unpack_target "$resolve_result"
-
-      if [ "$_ctx_is_main" = "1" ]; then
-        next_steps_id="$branch_name"
-      elif [[ ! "$_ctx_worktree_path" -ef "$created" ]]; then
-        # A branch in a previous base can shadow the new folder alias.
-        _canonicalize_path_into created "$created" || return 1
-        next_steps_id="path:$(_tsv_escape_field "$created")"
-      else
-        next_steps_id="$folder_name"
-      fi
-    else
-      next_steps_id="$folder_name"
-    fi
-  else
-    next_steps_id="$branch_name"
+  if ! next_steps_id=$(_worktree_hint_id "$@"); then
+    echo "Run 'git gtr list' to check registered worktrees." >&2
+    return 0
   fi
 
   echo ""
-  echo "Next steps:"
-  # Quote the resolved identifier wherever the user will paste it as shell input.
+  if [ "${GTR_AUTO_CD:-0}" != 1 ]; then
+    _print_navigation_hint "$next_steps_id"
+  fi
   printf '  git gtr editor %q  # Open in editor\n' "$next_steps_id"
   printf '  git gtr ai %q      # Start AI tool\n' "$next_steps_id"
-  # shellcheck disable=SC2016  # Print command substitution for the user's shell.
-  printf '  cd "$(git gtr go %q)"  # Navigate to worktree\n' "$next_steps_id"
 }
 
 # Determine the base ref for worktree creation
@@ -78,8 +56,6 @@ _create_resolve_from_ref() {
       if [ -z "$from_ref" ] || [ "$from_ref" = "HEAD" ]; then
         log_warn "Currently in detached HEAD state - falling back to default branch"
         from_ref="$remote/$(resolve_default_branch "$repo_root" "$remote")"
-      else
-        log_info "Creating from current branch: $from_ref"
       fi
     else
       from_ref="$remote/$(resolve_default_branch "$repo_root" "$remote")"
@@ -135,7 +111,7 @@ _cmd_create_impl() {
   local branch_name="${_pa_positional[0]:-}"
   local from_ref="${_arg_from:-}"
   local from_current="${_arg_from_current:-0}"
-  local remote="${_arg_remote:-$(resolve_default_remote)}"
+  local remote="${_arg_remote:-$(cfg_default gtr.defaultRemote GTR_DEFAULT_REMOTE "")}"
   local track_mode="${_arg_track:-auto}"
   local skip_copy="${_arg_no_copy:-0}"
   local skip_fetch="${_arg_no_fetch:-0}"
@@ -194,6 +170,24 @@ _cmd_create_impl() {
     fi
   fi
 
+  # Never silently switch bases on a failed fetch or an explicitly selected remote.
+  if [ -z "$remote" ]; then
+    local remotes
+    remotes=$(git remote) || return 1
+    if [ -z "$remotes" ]; then
+      skip_fetch=1
+      if [ -z "$from_ref" ]; then
+        if [ "$from_current" -eq 1 ]; then
+          from_ref=HEAD
+        else
+          from_ref=$(cfg_default gtr.defaultBranch GTR_DEFAULT_BRANCH auto)
+          [ "$from_ref" != auto ] || from_ref=HEAD
+        fi
+      fi
+    fi
+    remote=origin
+  fi
+
   # Determine from_ref with precedence: --from > --from-current > default
   from_ref=$(_create_resolve_from_ref "$from_ref" "$from_current" "$repo_root" "$remote")
 
@@ -237,17 +231,13 @@ _cmd_create_impl() {
   local folder_name
   folder_name=$(_resolve_folder_name "$branch_name" "$custom_name" "$folder_override") || exit 1
 
-  log_step "Creating worktree: $folder_name"
-  echo "Location: $base_dir/${prefix}${folder_name}"
-  echo "Branch: $branch_name"
-
-  # Create the worktree
-  local worktree_path
+  local worktree_path _ctx_created_path _ctx_created_base
   # Only `git worktree add` uses sparse_source as its context; fetch and branch
   # resolution retain the caller's repository configuration.
-  if ! worktree_path=$(create_worktree "$base_dir" "$prefix" "$branch_name" "$from_ref" "$track_mode" "$skip_fetch" "$force" "$custom_name" "$folder_override" "$remote" "$no_checkout" "$sparse_source"); then
+  if ! _create_worktree_into "$base_dir" "$prefix" "$branch_name" "$from_ref" "$track_mode" "$skip_fetch" "$force" "$custom_name" "$folder_override" "$remote" "$no_checkout" "$sparse_source"; then
     exit 1
   fi
+  worktree_path="$_ctx_created_path"
 
   if [ -n "$sparse_source" ]; then
     if _worktree_is_sparse "$worktree_path"; then
@@ -280,12 +270,16 @@ _cmd_create_impl() {
       REPO_ROOT="$repo_root" \
       WORKTREE_PATH="$worktree_path" \
       BRANCH="$branch_name"; then
+      log_error "Git added $worktree_path, but postCreate failed. Run 'git gtr list' before retrying."
       exit 1
     fi
   fi
 
-  echo ""
-  log_info "Worktree created: $worktree_path"
+  log_info "Worktree created: $branch_name"
+  if [ -n "$_ctx_created_base" ]; then
+    printf '  Based on  %s\n' "$_ctx_created_base" >&2
+  fi
+  printf '  Path      %s\n' "$worktree_path" >&2
 
   if [ "$porcelain" -eq 1 ]; then
     _create_print_porcelain "$worktree_path" "$branch_name" "$_gtr_hook_status" >&3
@@ -296,7 +290,7 @@ _cmd_create_impl() {
   [ "$open_editor" -eq 1 ] && { _auto_launch_editor "$worktree_path" || true; }
   [ "$start_ai" -eq 1 ] && { _auto_launch_ai "$worktree_path" "$repo_root" "$branch_name" || true; }
   if [ "$open_editor" -eq 0 ] && [ "$start_ai" -eq 0 ]; then
-    _post_create_next_steps "$branch_name" "$folder_name" "$folder_override" "$repo_root" "$base_dir" "$prefix"
+    _post_create_next_steps "$branch_name" "$folder_name" "${folder_override:-$custom_name}" "$repo_root" "$base_dir" "$prefix"
   fi
 }
 

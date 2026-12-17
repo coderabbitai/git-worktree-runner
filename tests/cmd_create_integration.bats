@@ -23,8 +23,55 @@ _cmd_create_capture_stdout() {
   cmd_create "$@" > "$stdout_file"
 }
 
-# Note: --from HEAD is needed because test repos have no origin remote,
-# so resolve_default_branch can't detect a default branch.
+@test "new without remotes starts from HEAD without fetching and reports success once" {
+  run "$PROJECT_ROOT/bin/gtr" new offline
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse offline)" = "$(git rev-parse HEAD)" ]
+  [[ "$output" != *fetch* ]]
+  [[ "$output" == *"Based on  HEAD"* ]]
+  [ "$(grep -c 'Worktree created' <<< "$output")" -eq 1 ]
+}
+
+@test "no remote respects the configured local base and explicit overrides" {
+  git branch stable
+  git config gtr.defaultBranch stable
+  git commit --allow-empty -qm newer
+  cmd_create from-default
+  cmd_create explicit --from HEAD
+  [ "$(git rev-parse from-default)" = "$(git rev-parse stable)" ]
+  [ "$(git rev-parse explicit)" = "$(git rev-parse HEAD)" ]
+}
+
+@test "missing explicit remotes and failed fetches never change the base to HEAD" {
+  run "$PROJECT_ROOT/bin/gtr" new missing --remote origin --no-fetch
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--from HEAD"* ]]
+  git remote add origin "$TEST_REPO/missing.git"
+  run "$PROJECT_ROOT/bin/gtr" new unreachable
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Could not fetch"* ]]
+  ! git show-ref --verify --quiet refs/heads/unreachable
+}
+
+@test "new in an empty local repository suggests an initial commit" {
+  git init -q empty
+  cd empty
+  run "$PROJECT_ROOT/bin/gtr" new first
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"initial commit"* ]]
+}
+
+@test "shell navigation hints use the installed name and omit an automatic switch" {
+  export PATH="$PROJECT_ROOT/bin:$PATH"
+  export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
+  eval "$(git gtr init bash --as gwtr)"
+  run git gtr new helper
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gwtr cd helper"* ]]
+  run gwtr new switched --cd
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Navigate to worktree"* ]]
+}
 
 @test "cmd_create creates worktree with basic args" {
   cmd_create new-feature --from HEAD --no-fetch --yes
@@ -51,6 +98,69 @@ _cmd_create_capture_stdout() {
   [[ "$output" == *'  git gtr ai feature/ordinary      # Start AI tool'* ]]
   [[ "$output" == *'  cd "$(git gtr go feature/ordinary)"  # Navigate to worktree'* ]]
   assert_next_steps_suggestions feature/ordinary "$TEST_WORKTREES_DIR/feature-ordinary"
+}
+
+@test "new --force --name targets the new folder for ordinary and main branches" {
+  git branch -m trunk
+  create_test_worktree auth
+  local branch
+  for branch in auth trunk; do
+    run "$PROJECT_ROOT/bin/gtr" new "$branch" --force --name review
+    [ "$status" -eq 0 ]
+    assert_next_steps_suggestions "$branch-review" "$TEST_WORKTREES_DIR/$branch-review"
+  done
+}
+
+@test "duplicate worktree hints select the exact named checkout and stay off stdout" {
+  create_test_worktree auth
+  git config gtr.worktrees.prefix dev-
+  local cli="$PROJECT_ROOT/bin/gtr" stdout_file="$BATS_TEST_TMPDIR/duplicate.stdout"
+  "$cli" new auth --force --name review
+  run bash -c '"$1" new auth --force --name review --porcelain >"$2"' _ "$cli" "$stdout_file"
+  [ "$status" -ne 0 ]
+  [ ! -s "$stdout_file" ]
+  [[ "$output" == *'cd "$(git gtr go auth-review)"'* ]]
+  export PATH="$PROJECT_ROOT/bin:$PATH"
+  export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
+  eval "$(git gtr init bash --as gwtr)"
+  run git gtr new auth --force --name review
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"gwtr cd auth-review"* ]]
+  gwtr cd auth-review
+  [ "$PWD" -ef "$TEST_WORKTREES_DIR/dev-auth-review" ]
+}
+
+@test "a shadowed duplicate alias uses the registered path for all commands" {
+  create_test_worktree auth
+  git worktree add -q -b auth-review "$TEST_WORKTREES_DIR/other" HEAD
+  local created="$TEST_WORKTREES_DIR/auth-review" id
+  id="path:$(_tsv_escape_field "$created")"
+  run "$PROJECT_ROOT/bin/gtr" new auth --force --name review
+  [ "$status" -eq 0 ]
+  assert_next_steps_suggestions "$id" "$created"
+  run "$PROJECT_ROOT/bin/gtr" new auth --force --name review
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"git gtr go $id"* ]]
+}
+
+@test "duplicate errors never navigate into unregistered or unrelated directories" {
+  mkdir -p "$TEST_WORKTREES_DIR/auth"
+  create_test_worktree other
+  local folder
+  for folder in auth other; do
+    run "$PROJECT_ROOT/bin/gtr" new auth --folder "$folder"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"git gtr list"* ]]
+    [[ "$output" != *"Navigate to worktree"* ]]
+  done
+}
+
+@test "new suggests the existing checkout when Git rejects a second folder" {
+  create_test_worktree auth
+  run "$PROJECT_ROOT/bin/gtr" new auth --name review
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'cd "$(git gtr go auth)"'* ]]
+  [ ! -d "$TEST_WORKTREES_DIR/auth-review" ]
 }
 
 @test "new CLI next steps preserve shell metacharacters as literal branch names" {
@@ -296,6 +406,15 @@ _cmd_create_capture_stdout() {
 
   [ "$status" -eq 1 ]
   [ ! -s "$stdout_file" ]
+}
+
+@test "new explains how to find the checkout after postCreate fails" {
+  git config gtr.hook.postCreate 'exit 7'
+  run "$PROJECT_ROOT/bin/gtr" new incomplete
+  [ "$status" -ne 0 ]
+  [ -d "$TEST_WORKTREES_DIR/incomplete" ]
+  [[ "$output" == *"$TEST_WORKTREES_DIR/incomplete"*"postCreate failed"*"git gtr list"* ]]
+  [[ "$output" != *"Worktree created:"* ]]
 }
 
 @test "cmd_create stops before hooks when a directory publication races with a symlink" {

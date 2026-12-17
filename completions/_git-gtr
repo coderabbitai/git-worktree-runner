@@ -57,6 +57,11 @@ _git-gtr() {
   # Add special ID '1' for main repo
   all_options=("1" "${branches[@]}")
 
+  if (( CURRENT >= 4 )) && [[ $words[3] == help ]]; then
+    _arguments '--all[Show the expanded reference]' '1:command:(new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust)'
+    return
+  fi
+
   # Early handler for `new` command - handle all positions
   if (( CURRENT >= 4 )) && [[ $words[3] == new ]]; then
     _arguments \

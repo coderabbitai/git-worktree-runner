@@ -10,7 +10,11 @@
 
 [Installation](#quick-start) · [Commands](#commands) · [Integrations](#integrations) · [Configuration](#configuration) · [Troubleshooting](docs/troubleshooting.md)
 
-![Terminal recording of git gtr new auth, git gtr list, selecting auth in the gtr cd picker, and confirming the branch with git status -sb](docs/assets/worktree-demo.gif)
+![In a local shop repository, git gtr new auth adds a worktree beside main. The user selects auth with gtr cd and confirms the branch with git status -sb.](docs/assets/worktree-demo.gif)
+
+The demo creates `auth` from `main`, then switches to it. The optional `gtr cd`
+picker uses [shell integration](#git-gtr-go-branch) and [fzf](https://github.com/junegunn/fzf).
+[Watch at full size](docs/assets/worktree-demo.gif?raw=true)
 
 ## Quick Start
 
@@ -59,23 +63,28 @@ ln -s "$(pwd)/bin/git-gtr" ~/.local/bin/git-gtr
 
 ### Create your first worktree
 
-In your own project, create an `auth` branch from the current commit and
-check its status. This works offline in a repository with at least one commit.
+In a project with at least one commit, create an `auth` worktree and
+check its status without leaving your current directory.
 
 ```bash
-git gtr new auth --from HEAD --no-fetch
+git gtr new auth
 git gtr list
 git gtr run auth git status -sb
 ```
 
 For a project named `shop`, the new folder defaults to `../shop-worktrees/auth`.
-The demo uses `git gtr new auth` to fetch and start from the default remote branch.
+The `*` in `git gtr list` marks your current worktree.
+
+In a clone, new branches start from the default remote branch. Since v3.3.0,
+GTR starts at `HEAD` in local repositories with no remotes or configured defaults.
+To work offline on any version, use `git gtr new auth --from HEAD --no-fetch` instead.
 
 ### Switch worktrees
 
-With [shell integration](#git-gtr-go-branch) and [fzf](https://github.com/junegunn/fzf),
-run `gtr cd`, select a branch, and press Enter. In Bash or Zsh you can also
-use `cd "$(git gtr go auth)"` without shell integration.
+In Bash or Zsh, `cd "$(git gtr go auth)"` works without setup.
+With [shell integration](#git-gtr-go-branch), use `gtr cd auth` directly.
+To use the picker shown above, install fzf, run `gtr cd`, select `auth`,
+and press Enter.
 
 Keep `auth` for the [parallel agent example](#parallel-ai-development).
 When you're finished, preview removal with `git gtr rm auth --dry-run` from
@@ -154,7 +163,7 @@ policy, output contract, and safe lifecycle examples.
 
 Use the branch name to select a worktree or `1` for the main checkout.
 See the [command reference](docs/commands.md) for all options and examples,
-or run `git gtr help <command>` in your terminal.
+or run `git gtr help <command>` for examples. Use `git gtr help --all` for the full reference.
 
 ### Why gtr?
 

@@ -60,6 +60,12 @@ main() {
   # Set for per-command help (used by show_command_help in ui.sh)
   _GTR_CURRENT_COMMAND="$cmd"
 
+  # Generated shell helpers export their name for use in copyable hints only.
+  local _gtr_shell_function=""
+  if [[ "${GTR_SHELL_FUNCTION:-}" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+    _gtr_shell_function="$GTR_SHELL_FUNCTION"
+  fi
+
   case "$cmd" in
     new)
       cmd_create "$@"
@@ -119,11 +125,19 @@ main() {
       cmd_help "$@"
       ;;
     cd)
-      local _shell_name
-      _shell_name="$(basename "${SHELL:-bash}")"
-      log_error "'cd' requires shell integration (subprocesses cannot change your shell's directory)"
-      log_info "Run 'git gtr help init' for setup instructions"
-      log_info "Then use: gtr cd [<branch>]"
+      local target="${1:-auth}"
+      if [ -n "$_gtr_shell_function" ]; then
+        log_error "Use the shell function to change directories."
+        if [ "$#" -gt 0 ]; then
+          printf 'Try: %s cd %q\n' "$_gtr_shell_function" "$1" >&2
+        else
+          printf 'Try: %s cd <branch> (omit the branch for the fzf picker)\n' "$_gtr_shell_function" >&2
+        fi
+      else
+        log_error "'cd' requires shell integration. Run 'git gtr help init' for setup."
+        # shellcheck disable=SC2016
+        printf 'Bash or Zsh example without setup: cd "$(git gtr go %q)"\n' "$target" >&2
+      fi
       exit 1
       ;;
     *)

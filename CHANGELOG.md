@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com), and this 
 
 ## [Unreleased]
 
+### Changed
+
+- `git gtr new` skips fetching in repositories without remotes and starts new branches at the current commit unless a different base or remote is selected.
+- `git gtr list` marks the current worktree with `*`. Creation now reports success once and suggests a navigation command for your shell setup.
+- `git gtr` shows a quick start. Use `git gtr help --all` for the expanded reference. The `gtr cd` picker moves the preview below the list on narrower terminals.
+
+### Fixed
+
+- After `git gtr new` or `git gtr pr`, navigation, editor, and agent suggestions target the checkout just created, including when multiple worktrees share a branch.
+- Duplicate-worktree errors now suggest how to open the matching checkout. If setup fails after Git adds a worktree, GTR reports its path before you retry.
+
 ## [3.2.2] - 2026-12-17
 
 ### Fixed

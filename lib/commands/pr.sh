@@ -366,7 +366,7 @@ cmd_pr() {
 
   local expected_worktree_path="$base_dir/${prefix}${folder_name}"
   if [ -d "$expected_worktree_path" ]; then
-    log_error "Worktree $folder_name already exists at $expected_worktree_path"
+    _worktree_exists_error "$branch_name" "$folder_name" "${folder_override:-$custom_name}" "$repo_root" "$base_dir" "$prefix"
     exit 1
   fi
 
@@ -461,12 +461,15 @@ cmd_pr() {
   fi
 
   if [ "$skip_hooks" -eq 0 ]; then
-    run_hooks_in postCreate "$worktree_path" \
+    if ! run_hooks_in postCreate "$worktree_path" \
       REPO_ROOT="$repo_root" \
       WORKTREE_PATH="$worktree_path" \
       BRANCH="$branch_name" \
       PR_NUMBER="$pr_number" \
-      PR_HEAD_REF="$pr_head_ref"
+      PR_HEAD_REF="$pr_head_ref"; then
+      log_error "Git added $worktree_path, but postCreate failed. Run 'git gtr list' before retrying."
+      return 1
+    fi
   fi
 
   echo ""
@@ -475,6 +478,6 @@ cmd_pr() {
   [ "$open_editor" -eq 1 ] && { _auto_launch_editor "$worktree_path" || true; }
   [ "$start_ai" -eq 1 ] && { _auto_launch_ai "$worktree_path" "$repo_root" "$branch_name" || true; }
   if [ "$open_editor" -eq 0 ] && [ "$start_ai" -eq 0 ]; then
-    _post_create_next_steps "$branch_name" "$folder_name" "$folder_override" "$repo_root" "$base_dir" "$prefix"
+    _post_create_next_steps "$branch_name" "$folder_name" "${folder_override:-$custom_name}" "$repo_root" "$base_dir" "$prefix"
   fi
 }

@@ -111,6 +111,15 @@ EOF
           shift "$_pa_shift_count"
         else
           log_error "Unknown flag: $1"
+          case "${_GTR_CURRENT_COMMAND:-}:$1" in
+            new:--cd|pr:--cd)
+              echo "The --cd flag requires shell integration. Run 'git gtr help init' for setup." >&2
+              printf "Use '%s %s' instead of 'git gtr %s' with --cd.\n" \
+                "${_gtr_shell_function:-gtr}" "$_GTR_CURRENT_COMMAND" "$_GTR_CURRENT_COMMAND" >&2
+              ;;
+            :*) ;;
+            *) echo "Run 'git gtr help $_GTR_CURRENT_COMMAND' for available options." >&2 ;;
+          esac
           exit 1
         fi
         ;;

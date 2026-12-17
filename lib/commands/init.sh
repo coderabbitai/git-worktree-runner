@@ -156,8 +156,8 @@ cmd_init() {
   case "$cache_dir" in /*) ;; *) cache_dir="$(pwd -P)/$cache_dir" ;; esac
   local cache_file="$cache_dir/init-${func_name}.${shell}"
   # Bump when generated helpers change, even if GTR_VERSION is unchanged.
-  # Schema 22 accepts a group-writable Homebrew prefix when admin is private.
-  local cache_schema="${GTR_INIT_CACHE_VERSION:-22}"
+  # Schema 23 adds responsive picker previews and shell-aware navigation hints.
+  local cache_schema="${GTR_INIT_CACHE_VERSION:-23}"
   local cache_stamp="# gtr-cache: version=${GTR_VERSION:-unknown} init=${cache_schema} func=$func_name shell=$shell"
 
   # A matching public stamp alone does not make executable cache data trusted.
@@ -564,6 +564,7 @@ _init_bash() {
   cat <<'BASH'
 # git-gtr shell integration (cached to ~/.cache/gtr/)
 # Setup: see git gtr help init
+export GTR_SHELL_FUNCTION=__FUNC__
 BASH
   _init_emit_posix_trust_helpers ""
   _init_emit_config_safety_helper bash
@@ -652,10 +653,11 @@ __FUNC__() {
         --layout=reverse \
         --border \
         --prompt='Worktree> ' \
-        --header='enter:cd │ ctrl-n:new │ ctrl-e:editor │ ctrl-a:ai │ ctrl-d:delete │ ctrl-y:copy │ ctrl-r:refresh' \
+        --header='enter:cd  ctrl-n:new  ctrl-e:editor  ctrl-a:ai
+ctrl-d:remove  ctrl-y:copy  ctrl-r:refresh' \
         --expect=ctrl-n,ctrl-a,ctrl-e \
         --preview='git gtr run {s1} git log --oneline --graph --color=always -15 2>/dev/null; echo "---"; git gtr run {s1} git status --short 2>/dev/null' \
-        --preview-window=right:50% \
+        --preview-window='right:50%:<72(down:40%)' \
         --bind='ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)' \
         --bind='ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)' \
         --bind='ctrl-r:reload(git gtr list --ids)')" || return 0
@@ -704,7 +706,7 @@ __FUNC__() {
     done
     if [ "$_gtr_cd" -eq 1 ]; then
       _gtr_before_paths="$(command git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
-      command git gtr "$_gtr_command" "${_gtr_command_args[@]}"
+      GTR_AUTO_CD=1 command git gtr "$_gtr_command" "${_gtr_command_args[@]}"
       _gtr_status=$?
       [ "$_gtr_status" -ne 0 ] && return "$_gtr_status"
       _gtr_after_paths="$(command git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
@@ -772,6 +774,7 @@ _init_zsh() {
   cat <<'ZSH'
 # git-gtr shell integration (cached to ~/.cache/gtr/)
 # Setup: see git gtr help init
+export GTR_SHELL_FUNCTION=__FUNC__
 ZSH
   _init_emit_posix_trust_helpers "  emulate -L zsh"
   _init_emit_config_safety_helper zsh
@@ -851,10 +854,11 @@ __FUNC__() {
         --layout=reverse \
         --border \
         --prompt='Worktree> ' \
-        --header='enter:cd │ ctrl-n:new │ ctrl-e:editor │ ctrl-a:ai │ ctrl-d:delete │ ctrl-y:copy │ ctrl-r:refresh' \
+        --header='enter:cd  ctrl-n:new  ctrl-e:editor  ctrl-a:ai
+ctrl-d:remove  ctrl-y:copy  ctrl-r:refresh' \
         --expect=ctrl-n,ctrl-a,ctrl-e \
         --preview='git gtr run {s1} git log --oneline --graph --color=always -15 2>/dev/null; echo "---"; git gtr run {s1} git status --short 2>/dev/null' \
-        --preview-window=right:50% \
+        --preview-window='right:50%:<72(down:40%)' \
         --bind='ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)' \
         --bind='ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)' \
         --bind='ctrl-r:reload(git gtr list --ids)')" || return 0
@@ -905,7 +909,7 @@ __FUNC__() {
     done
     if [ "$_gtr_cd" -eq 1 ]; then
       _gtr_before_paths="$(command git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
-      command git gtr "$_gtr_command" "${_gtr_command_args[@]}"
+      GTR_AUTO_CD=1 command git gtr "$_gtr_command" "${_gtr_command_args[@]}"
       _gtr_status=$?
       [ "$_gtr_status" -ne 0 ] && return "$_gtr_status"
       _gtr_after_paths="$(command git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
@@ -970,6 +974,7 @@ ZSH
 _init_fish() {
   cat <<'FISH'
 # git-gtr shell integration
+set -gx GTR_SHELL_FUNCTION __FUNC__
 # Add to ~/.config/fish/config.fish:
 #   git gtr init fish | source
 FISH
@@ -1040,10 +1045,11 @@ function __FUNC__
         --layout=reverse \
         --border \
         --prompt='Worktree> ' \
-        --header='enter:cd │ ctrl-n:new │ ctrl-e:editor │ ctrl-a:ai │ ctrl-d:delete │ ctrl-y:copy │ ctrl-r:refresh' \
+        --header='enter:cd  ctrl-n:new  ctrl-e:editor  ctrl-a:ai
+ctrl-d:remove  ctrl-y:copy  ctrl-r:refresh' \
         --expect=ctrl-n,ctrl-a,ctrl-e \
         --preview='git gtr run {s1} git log --oneline --graph --color=always -15 2>/dev/null; echo "---"; git gtr run {s1} git status --short 2>/dev/null' \
-        --preview-window=right:50% \
+        --preview-window='right:50%:<72(down:40%)' \
         --bind='ctrl-d:execute(git gtr rm {s1} > /dev/tty 2>&1 < /dev/tty)+reload(git gtr list --ids)' \
         --bind='ctrl-y:execute(git gtr copy {s1} > /dev/tty 2>&1 < /dev/tty)' \
         --bind='ctrl-r:reload(git gtr list --ids)')
@@ -1101,6 +1107,7 @@ function __FUNC__
     end
     if test "$_gtr_cd" = "1"
       set -l _gtr_before_paths (command git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+      set -lx GTR_AUTO_CD 1
       command git gtr $_gtr_command $_gtr_command_args
       set -l _gtr_status $status
       test $_gtr_status -ne 0; and return $_gtr_status

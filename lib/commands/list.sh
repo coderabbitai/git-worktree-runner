@@ -84,67 +84,42 @@ EOF
     return 0
   fi
 
-  # Human-readable output - table format
-  echo "Git Worktrees"
-  echo ""
-  printf "%-30s %s\n" "BRANCH" "PATH"
-  printf "%-30s %s\n" "------" "----"
-
-  local is_main="" path="" branch="" status="" linked_rows="" line
+  # Compare registered paths, since multiple checkouts can share a branch.
+  # Keep the path escaped until display, including trailing newlines.
+  local current="" width=10 main_row="" linked_rows=""
+  local is_main="" path="" branch="" line
+  current=$(git rev-parse --show-toplevel 2>/dev/null && printf '.') || current=""
+  current=$(_tsv_escape_field "${current%$'\n.'}")
   while IFS= read -r line; do
     case "$line" in
-      "")
-        [ -z "$path" ] && continue
-        if [ "$is_main" = "1" ]; then
-          printf "%-30s " "$branch [main repo]"
-          _tsv_unescape_field "$path"
-          printf '\n'
-        else
-          linked_rows="${linked_rows}${branch}"$'\t'"${path}"$'\n'
-        fi
-        is_main=""
-        path=""
-        branch=""
-        status=""
-        ;;
-      "is_main "*)
-        is_main="${line#is_main }"
-        ;;
-      "path "*)
-        path="${line#path }"
-        ;;
+      "is_main "*) is_main="${line#is_main }" ;;
+      "path "*) path="${line#path }" ;;
       "branch "*)
         branch=$(_tsv_unescape_field "${line#branch }")
         branch="${branch:-(detached)}"
-        ;;
-      "status "*)
-        status="${line#status }"
+        if [ "$is_main" = 1 ]; then
+          branch="$branch [main repo]"
+          main_row="$branch"$'\t'"$path"$'\n'
+        else
+          linked_rows+="$branch"$'\t'"$path"$'\n'
+        fi
+        [ "${#branch}" -le "$width" ] || width="${#branch}"
         ;;
     esac
   done <<EOF
 $records
 EOF
 
-  if [ -n "$path" ]; then
-    if [ "$is_main" = "1" ]; then
-      printf "%-30s " "$branch [main repo]"
-      _tsv_unescape_field "$path"
-      printf '\n'
-    else
-      linked_rows="${linked_rows}${branch}"$'\t'"${path}"$'\n'
-    fi
-  fi
-
-  if [ -n "$linked_rows" ]; then
-    printf "%s" "$linked_rows" | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2 | while IFS=$'\t' read -r branch path; do
-      [ -z "$path" ] && continue
-      printf "%-30s " "$branch"
-      _tsv_unescape_field "$path"
-      printf '\n'
-    done
-  fi
-
-  echo ""
-  echo ""
-  echo "Tip: Use 'git gtr list --porcelain' for machine-readable output"
+  echo "Git Worktrees"
+  printf '  %-*s  PATH\n' "$width" BRANCH
+  {
+    printf '%s' "$main_row"
+    printf '%s' "$linked_rows" | LC_ALL=C sort -t $'\t' -k1,1 -k2,2
+  } | while IFS=$'\t' read -r branch path; do
+    local marker=" "
+    [ "$path" != "$current" ] || marker="*"
+    printf '%s %-*s  ' "$marker" "$width" "$branch"
+    _tsv_unescape_field "$path"
+    printf '\n'
+  done
 }

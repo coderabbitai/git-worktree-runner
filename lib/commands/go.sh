@@ -19,11 +19,10 @@ cmd_go() {
 
   # Human messages to stderr so stdout can be used in command substitution
   if [ "$is_main" = "1" ]; then
-    echo "Main repo" >&2
+    echo "Branch: $branch [main repo]" >&2
   else
-    echo "Worktree: $branch" >&2
+    echo "Branch: $branch" >&2
   fi
-  echo "Branch: $branch" >&2
 
   # Print path to stdout for shell integration: cd "$(gtr go my-feature)"
   printf "%s\n" "$worktree_path"

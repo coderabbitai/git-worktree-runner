@@ -135,6 +135,9 @@ _git_gtr() {
 
   # Commands that take branch names or '1' for main repo
   case "$cmd" in
+    help)
+      COMPREPLY=($(compgen -W "--all new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust" -- "$cur"))
+      ;;
     rm)
       if [[ "$cur" == -* ]]; then
         COMPREPLY=($(compgen -W "--delete-branch --force --yes --dry-run -n" -- "$cur"))

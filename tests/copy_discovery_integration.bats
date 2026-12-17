@@ -92,7 +92,7 @@ configure_discovery_failure() {
       [ ! -e "$TEST_WORKTREES_DIR/$branch/postcd-marker" ]
       [ ! -e "$TEST_COPY_TOOLS_LOG" ]
       [[ "$output" == *"copying failed"* ]]
-      [[ "$output" != *"Next steps:"* ]]
+      [[ "$output" != *"  # Open in editor"* ]]
     done
   done
   # Positive control: these hooks and tools really do run when discovery succeeds.
@@ -138,7 +138,7 @@ SCRIPT
       [ ! -e "$TEST_COPY_TOOLS_LOG" ]
       [[ "$output" == *"copying failed"* ]]
       [[ "$output" != *"Worktree created:"* ]]
-      [[ "$output" != *"Next steps:"* ]]
+      [[ "$output" != *"  # Open in editor"* ]]
     done
   done
 }

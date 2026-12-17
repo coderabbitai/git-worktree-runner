@@ -556,7 +556,7 @@ resolve_target() {
 
   case "$identifier" in
     "" | . | ..)
-      log_error "Worktree not found for branch: $identifier"
+      log_error "Worktree not found for branch: $identifier. Run 'git gtr list' to see available worktrees."
       return 1
       ;;
   esac
@@ -645,7 +645,7 @@ EOF
     return 0
   fi
 
-  log_error "Worktree not found for branch: $identifier"
+  log_error "Worktree not found for branch: $identifier. Run 'git gtr list' to see available worktrees."
   return 1
 }
 
@@ -676,24 +676,67 @@ resolve_worktree() {
   unpack_target "$target"
 }
 
-# Try to create a worktree, handling the common log/add/report pattern.
-# Usage: _try_worktree_add <path> <step_msg> <ok_msg> <add_source> [git_worktree_add_args...]
-# Prints worktree path on success; returns 1 on failure (caller handles error).
-# Either message may be empty to defer progress or success reporting to the caller.
-_try_worktree_add() {
-  local wt_path="$1" step_msg="$2" ok_msg="$3" add_source="$4"
-  shift 4
-
-  [ -n "$step_msg" ] && log_step "$step_msg"
-
-  if [ -n "$add_source" ]; then
-    git -C "$add_source" worktree add "$wt_path" "$@" >&2 || return 1
-  else
-    git worktree add "$wt_path" "$@" >&2 || return 1
+# Prefer a readable target, but only if the same lookup used by go, ai and
+# editor finds this checkout. In particular, branch names outrank folder aliases.
+# Usage: _worktree_hint_id branch folder custom_name repo_root base_dir prefix
+_worktree_hint_id() {
+  local branch="$1" folder="$2" custom="$3" root="$4" base="$5" prefix="$6"
+  local target="$branch" expected="$base/$prefix$folder"
+  local _ctx_worktree_path _ctx_branch _ctx_is_main _ctx_detached
+  [ -d "$expected" ] && [ ! -L "$expected" ] || return 1
+  [ -z "$custom" ] || target="$folder"
+  if resolve_worktree "$target" "$root" "$base" "$prefix" 2>/dev/null; then
+    if [[ "$_ctx_worktree_path" -ef "$expected" ]] && [ "$_ctx_branch" = "$branch" ]; then
+      printf '%s' "$target"
+      return 0
+    fi
+    # A folder named after the main branch can still have a unique branch.
+    if [ "$_ctx_is_main" = 1 ] && [ "$target" != "$branch" ] &&
+       resolve_worktree "$branch" "$root" "$base" "$prefix" 2>/dev/null &&
+       [[ "$_ctx_worktree_path" -ef "$expected" ]] && [ "$_ctx_branch" = "$branch" ]; then
+      printf '%s' "$branch"
+      return 0
+    fi
   fi
-  [ -n "$ok_msg" ] && log_info "$ok_msg"
-  printf "%s" "$wt_path"
-  return 0
+  _canonicalize_path_into expected "$expected" || return 1
+  target="path:$(_tsv_escape_field "$expected")"
+  resolve_worktree "$target" "$root" "$base" "$prefix" 2>/dev/null || return 1
+  [ "$_ctx_branch" = "$branch" ] || return 1
+  printf '%s' "$target"
+}
+
+_print_navigation_hint() {
+  if [ -n "${_gtr_shell_function:-}" ]; then
+    printf '  %s cd %q  # Navigate to worktree\n' "$_gtr_shell_function" "$1"
+  else
+    # shellcheck disable=SC2016  # Print command substitution for the user's shell.
+    printf '  cd "$(git gtr go %q)"  # Navigate to worktree\n' "$1"
+  fi
+}
+
+_worktree_exists_error() {
+  local target folder="$2" base="$5" prefix="$6"
+  log_error "Directory already exists at $base/$prefix$folder"
+  if target=$(_worktree_hint_id "$@"); then
+    _print_navigation_hint "$target" >&2
+  else
+    echo "Run 'git gtr list' to check registered worktrees or choose another --folder." >&2
+  fi
+}
+
+# Store the actual checkout choice for the caller's post-hook summary.
+_try_worktree_add() {
+  local wt_path="$1" base="$2" add_source="$3"
+  shift 3
+
+  local git_args=()
+  [ -n "$add_source" ] && git_args=(-C "$add_source")
+  # Older Git versions lack --quiet. Keep Git's diagnostics on stderr.
+  git_args+=(worktree add)
+  _git_version_at_least 2 19 && git_args+=(--quiet)
+  git "${git_args[@]}" "$wt_path" "$@" >&2 || return 1
+  _ctx_created_path="$wt_path"
+  _ctx_created_base="$base"
 }
 
 # Validate the branch operand and build the folder name.
@@ -757,14 +800,8 @@ _worktree_add_tracked() {
   local wt_path="$1" branch_name="$2" remote="${3:-$(resolve_default_remote)}" add_source="${4:-}"
   shift 4
 
-  log_step "Branch '$branch_name' exists on $remote"
-  if git branch --track "$branch_name" "$remote/$branch_name" >/dev/null 2>&1; then
-    log_info "Created local branch tracking $remote/$branch_name"
-  fi
-  _try_worktree_add "$wt_path" "" \
-    "Worktree created tracking $remote/$branch_name" \
-    "$add_source" \
-    "$@" "$branch_name"
+  git branch --track "$branch_name" "$remote/$branch_name" >/dev/null || return 1
+  _try_worktree_add "$wt_path" "$remote/$branch_name" "$add_source" "$@" "$branch_name"
 }
 
 # Normalize a remote-tracking ref only when its prefix names a configured remote.
@@ -996,6 +1033,14 @@ _ensure_full_checkout() {
 # no_checkout: 0 (default) or 1 (pass --no-checkout, e.g. for deferred sparse-checkout)
 # add_source: worktree path whose context should be used only for `git worktree add`
 create_worktree() {
+  local _ctx_created_path _ctx_created_base
+  _create_worktree_into "$@" || return 1
+  printf "%s" "$_ctx_created_path"
+}
+
+# Sets _ctx_created_path and _ctx_created_base on success. An empty base
+# means we reused a local branch without changing its tip.
+_create_worktree_into() {
   local base_dir="$1" prefix="$2" branch_name="$3" from_ref="$4"
   local track_mode="${5:-auto}" skip_fetch="${6:-0}" force="${7:-0}"
   local custom_name="${8:-}" folder_override="${9:-}"
@@ -1014,11 +1059,13 @@ create_worktree() {
   [ "$no_checkout" -eq 1 ] && force_args+=(--no-checkout)
 
   if [ -d "$worktree_path" ]; then
-    log_error "Worktree $sanitized_name already exists at $worktree_path"
+    local repo_root
+    repo_root=$(discover_repo_root) || return 1
+    _worktree_exists_error "$branch_name" "$sanitized_name" "${folder_override:-$custom_name}" "$repo_root" "$base_dir" "$prefix"
     return 1
   fi
 
-  mkdir -p "$base_dir"
+  mkdir -p "$base_dir" || return 1
 
   if [ "$skip_fetch" -eq 0 ]; then
     log_step "Fetching remote branches..."
@@ -1027,14 +1074,6 @@ create_worktree() {
   fi
 
   _check_branch_refs "$branch_name" "$remote"
-
-  # Resolve from_ref to a commit SHA to prevent git's guess-remote logic
-  # from overriding the -b flag when from_ref matches a remote branch name.
-  # Try the ref as-is first, then with the selected remote prefix for remote-only refs.
-  local resolved_ref
-  resolved_ref=$(git rev-parse --verify "${from_ref}^{commit}" 2>/dev/null) \
-    || resolved_ref=$(git rev-parse --verify "$remote/${from_ref}^{commit}" 2>/dev/null) \
-    || resolved_ref="$from_ref"
 
   case "$track_mode" in
     remote)
@@ -1055,8 +1094,8 @@ create_worktree() {
         fi
         # Do not change shared branch configuration if Git refuses the checkout.
         # Defer success output until both checkout and tracking setup succeed.
-        if _try_worktree_add "$worktree_path" "" "" "$add_source" \
-            "${force_args[@]}" "$branch_name" >/dev/null; then
+        if _try_worktree_add "$worktree_path" "$remote/$branch_name" "$add_source" \
+            "${force_args[@]}" "$branch_name"; then
           if ! git branch --set-upstream-to="$remote_ref" -- "$branch_name" >&2; then
             log_error "Could not set upstream for $branch_name to $remote/$branch_name"
             # Never force removal: a checkout hook or another process may have
@@ -1066,16 +1105,11 @@ create_worktree() {
             fi
             return 1
           fi
-          log_info "Worktree created tracking $remote/$branch_name"
-          printf "%s" "$worktree_path"
           return 0
         fi
       else
         # Explicit tracking must also work when branch.autoSetupMerge is false.
-        _try_worktree_add "$worktree_path" \
-          "Creating worktree from remote branch $remote/$branch_name" \
-          "Worktree created tracking $remote/$branch_name" \
-          "$add_source" \
+        _try_worktree_add "$worktree_path" "$remote/$branch_name" "$add_source" \
           "${force_args[@]}" --track -b "$branch_name" "$remote_ref" && return 0
       fi
       log_error "Failed to create worktree tracking $remote/$branch_name"
@@ -1083,48 +1117,49 @@ create_worktree() {
       ;;
 
     local)
-      if [ "$_wt_local_exists" -eq 1 ]; then
-        _try_worktree_add "$worktree_path" \
-          "Creating worktree from local branch $branch_name" \
-          "Worktree created with local branch $branch_name" \
-          "$add_source" \
-          "${force_args[@]}" "$branch_name" && return 0
+      if [ "$_wt_local_exists" -eq 0 ]; then
+        log_error "Local branch $branch_name does not exist. Run 'git branch' to list local branches."
+        return 1
       fi
-      log_error "Local branch $branch_name does not exist"
-      return 1
       ;;
 
-    none)
-      _try_worktree_add "$worktree_path" \
-        "Creating new branch $branch_name from $from_ref" \
-        "Worktree created with new branch $branch_name" \
-        "$add_source" \
-        "${force_args[@]}" -b "$branch_name" "$resolved_ref" && return 0
-      log_error "Failed to create worktree with new branch"
-      return 1
-      ;;
-
+    none) ;;
     auto|*)
-      if [ "$_wt_remote_exists" -eq 1 ] && [ "$_wt_local_exists" -eq 0 ]; then
-        _worktree_add_tracked "$worktree_path" "$branch_name" "$remote" "$add_source" "${force_args[@]}" && return 0
-      elif [ "$_wt_local_exists" -eq 1 ]; then
-        _try_worktree_add "$worktree_path" \
-          "Using existing local branch $branch_name" \
-          "Worktree created with local branch $branch_name" \
-          "$add_source" \
-          "${force_args[@]}" "$branch_name" && return 0
-      else
-        _try_worktree_add "$worktree_path" \
-          "Creating new branch $branch_name from $from_ref" \
-          "Worktree created with new branch $branch_name" \
-          "$add_source" \
-          "${force_args[@]}" -b "$branch_name" "$resolved_ref" && return 0
+      if [ "$_wt_local_exists" -eq 0 ] && [ "$_wt_remote_exists" -eq 1 ]; then
+        _worktree_add_tracked "$worktree_path" "$branch_name" "$remote" "$add_source" "${force_args[@]}"
+        return $?
       fi
       ;;
   esac
 
-  log_error "Failed to create worktree"
-  return 1
+  if [ "$track_mode" != none ] && [ "$_wt_local_exists" -eq 1 ]; then
+    if _try_worktree_add "$worktree_path" "" "$add_source" "${force_args[@]}" "$branch_name"; then
+      return 0
+    fi
+    # Git also rejects an already checked-out branch at a different destination.
+    local root
+    if [ "$force" -eq 0 ] && root=$(discover_repo_root) &&
+       resolve_worktree "$branch_name" "$root" "$base_dir" "$prefix" 2>/dev/null &&
+       [ "$_ctx_branch" = "$branch_name" ]; then
+      _print_navigation_hint "$branch_name" >&2
+    fi
+    return 1
+  fi
+
+  # New branch only. Resolve to a commit so Git's guess-remote logic
+  # cannot override -b when the base matches a remote branch name.
+  local resolved_ref
+  if ! resolved_ref=$(git rev-parse --verify "${from_ref}^{commit}" 2>/dev/null) &&
+     ! resolved_ref=$(git rev-parse --verify "$remote/${from_ref}^{commit}" 2>/dev/null); then
+    if [ "$from_ref" = HEAD ]; then
+      log_error "HEAD has no commit. Make an initial commit or choose an existing ref with --from."
+    else
+      log_error "Cannot find base '$from_ref'. Check 'git branch -a' or use --from HEAD to start here."
+    fi
+    return 1
+  fi
+  _try_worktree_add "$worktree_path" "$from_ref" "$add_source" \
+    "${force_args[@]}" -b "$branch_name" "$resolved_ref"
 }
 
 # Remove a git worktree

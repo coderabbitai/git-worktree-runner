@@ -66,9 +66,9 @@ teardown() {
     git worktree add -b "$branch" "$path" HEAD >/dev/null
     printf '%s\t%s\tok\n' "$path" "$branch" >> "$TEST_REPO/expected"
 
-    result=$(cmd_list)
-    printf -v formatted '%-30s %s\n' "$branch" "$path"
-    [[ "$result" == *"$formatted"* ]]
+    result=$(cmd_list && printf '.')
+    printf -v formatted '%s\n' "$path"
+    [[ "$result" == *"$branch "*"$formatted"* ]]
     result=$(cmd_list --ids)
     [[ "$result" == *"path:$(_tsv_escape_field "$path")"$'\t'"$branch"$'\tok'* ]]
   done
@@ -169,4 +169,17 @@ teardown() {
   [ "$status" -eq 1 ]
   [[ "$output" == *'require Git with NUL'* ]]
   [[ "$output" != *"path:"* ]]
+}
+
+@test "current marker follows the registered path through a subdirectory and duplicate branch" {
+  create_test_worktree shared
+  git worktree add --force "$TEST_WORKTREES_DIR/other" shared
+  mkdir "$TEST_WORKTREES_DIR/other/src"
+  cd "$TEST_WORKTREES_DIR/other/src"
+  run cmd_list
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^\* ' <<< "$output")" -eq 1 ]
+  [[ "$(grep '^\* ' <<< "$output")" == "* shared "*"other" ]]
+  run cmd_list --ids
+  [[ "$output" != *"* shared"* ]]
 }

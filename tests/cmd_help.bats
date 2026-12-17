@@ -14,17 +14,20 @@ teardown() {
 
 # ── Full help ────────────────────────────────────────────────────────────────
 
-@test "cmd_help with no args shows full help" {
+@test "cmd_help with no args fits one screen and points to expanded help" {
   run cmd_help
   [ "$status" -eq 0 ]
   [[ "$output" == *"git gtr - Git worktree runner"* ]]
   [[ "$output" == *"QUICK START"* ]]
-  [[ "$output" == *"CONFIGURATION OPTIONS"* ]]
+  [[ "$output" == *"git gtr help --all"* ]]
+  [[ "$output" == *"git gtr help init"* ]]
+  [ "${#lines[@]}" -le 22 ]
 }
 
 @test "cmd_help full page includes gtr.ui.color" {
-  run cmd_help
+  run cmd_help --all
   [ "$status" -eq 0 ]
+  [[ "$output" == *"CONFIGURATION OPTIONS"* ]]
   [[ "$output" == *"gtr.ui.color"* ]]
 }
 
@@ -131,4 +134,16 @@ teardown() {
 @test "cmd_help unknown command returns error" {
   run cmd_help nonexistent
   [ "$status" -eq 1 ]
+}
+
+@test "cd and --cd errors point to the correct shell command" {
+  run "$PROJECT_ROOT/bin/gtr" cd auth
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'cd "$(git gtr go auth)"'* ]]
+  GTR_SHELL_FUNCTION=gwtr run "$PROJECT_ROOT/bin/gtr" cd auth
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"gwtr cd auth"* ]]
+  run "$PROJECT_ROOT/bin/gtr" new auth --cd
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"git gtr help init"* ]]
 }

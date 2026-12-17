@@ -58,6 +58,8 @@ complete -c git -n '__fish_git_gtr_using_command init' -l as -d 'Custom function
 complete -f -c git -n '__fish_git_gtr_needs_command' -a trust -d 'Trust .gtrconfig commands'
 complete -f -c git -n '__fish_git_gtr_needs_command' -a version -d 'Show version'
 complete -f -c git -n '__fish_git_gtr_needs_command' -a help -d 'Show help'
+complete -f -c git -n '__fish_git_gtr_using_command help' -l all -d 'Show the expanded reference'
+complete -f -c git -n '__fish_git_gtr_using_command help' -a 'new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust'
 
 # New command options
 complete -c git -n '__fish_git_gtr_using_command new' -l from -d 'Base ref' -r

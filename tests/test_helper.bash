@@ -4,6 +4,9 @@
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$TESTS_DIR/.." && pwd)"
 
+# Start without hints inherited from a developer's interactive shell.
+unset GTR_SHELL_FUNCTION GTR_AUTO_CD
+
 # Stubs for ui.sh functions (avoid log output in tests)
 log_info() { :; }
 log_warn() { :; }

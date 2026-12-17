@@ -56,6 +56,17 @@ independent edits.
 | `--yes`           | Non-interactive mode                                                                       |
 | `--porcelain`     | Emit stable `key<TAB>value` records. Implies `--yes` and excludes `--editor` and `--ai`    |
 
+By default, new branches start from the selected remote's default branch.
+If the repository has no remotes and you have not specified a remote,
+GTR skips fetching and uses the local `gtr.defaultBranch` or `HEAD`.
+A failed fetch does not switch the base to `HEAD`. To start from the current
+commit without fetching, use `git gtr new my-feature --from HEAD --no-fetch`.
+
+When you create another checkout of the same branch, use the target in
+the printed commands. For example, after `git gtr new auth --force --name review`,
+`git gtr editor auth-review` opens the new checkout. If a branch shadows
+the folder name, GTR prints a registered `path:` target instead.
+
 In `auto` mode, GTR uses the local branch if it exists. Otherwise it tracks
 a matching remote branch or creates a new branch from the selected base.
 Use `--track local` to require an existing local branch or `--track none`
@@ -165,7 +176,8 @@ gtr cd                   # Open the picker (requires fzf)
 ```
 
 With [fzf](https://github.com/junegunn/fzf) installed, `gtr cd` opens a
-picker with a Git log preview. Press Enter to switch, Ctrl-N to create a
+picker with a Git log preview. The preview moves below the list in
+narrow terminals. Press Enter to switch, Ctrl-N to create a
 worktree, Ctrl-E to open an editor, Ctrl-A to launch an agent, Ctrl-D to
 remove a worktree, Ctrl-Y to copy files, or Ctrl-R to refresh. Actions use
 the selected registered path even when branch names or detached labels repeat.
@@ -252,7 +264,8 @@ git gtr copy my-feature -n -- "**/.env*"      # Dry-run preview
 
 `git gtr list [--porcelain | --ids]` (alias `ls`)
 
-List all worktrees. Use `--porcelain` for machine-readable output.
+The table marks the current worktree with `*` and labels the main checkout
+with `[main repo]`. Use `--porcelain` for machine-readable output.
 Use `--ids` for tab-separated registered identity, branch, and status fields.
 Pass the first field as a quoted command target to select one exact worktree.
 See [registered identities](advanced-usage.md#multiple-worktrees-same-branch)
@@ -357,5 +370,6 @@ for help with common failures.
 
 ## help
 
-Run `git gtr help` for the full command list or `git gtr help <command>`
-for one command. For example, use `git gtr help new` or `git gtr new --help`.
+Run `git gtr` or `git gtr help` for a quick start and `git gtr help --all` for
+the expanded reference. Git can intercept `git gtr --help` to look for a man page.
+For a specific command, use `git gtr help new` or `git gtr new --help`.

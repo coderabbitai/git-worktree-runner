@@ -15,6 +15,11 @@ Creates a new git worktree with the given branch name. The worktree folder
 is named after the branch (slashes and special chars become hyphens, e.g.,
 feature/user-auth becomes folder "feature-user-auth").
 
+New branches start at the default remote branch. With no remotes or
+configured defaults, they start at HEAD. Use --from to choose a different base.
+To create and enter a worktree, run 'gtr new <branch> --cd' after shell setup
+(see 'git gtr help init').
+
 For bare repositories, configuration and copied files come from the bare Git
 directory itself. The default worktree directory is its sibling <name>-worktrees.
 
@@ -23,7 +28,7 @@ Options:
   --from-current      Create from the current branch (for parallel variants)
   --remote <name>     Remote used for default base refs (default: gtr.defaultRemote)
   --track <mode>      Branch tracking mode: auto|remote|local|none (default: auto)
-                      auto: tries remote first, then local, then creates new
+                      auto: uses local first, then remote, then creates new
                       remote: requires the remote tip and sets its upstream;
                               existing local branches must have the same tip
   --no-copy           Skip file copying (gtr.copy.include patterns)
@@ -194,7 +199,7 @@ git gtr list - List all worktrees
 Usage: git gtr list [--porcelain | --ids]
        git gtr ls [--porcelain | --ids]
 
-Shows all git worktrees for the current repository in a formatted table.
+The table marks the current worktree with * and the main checkout with [main repo].
 
 Options:
   --porcelain         Machine-readable output (one worktree per line)
@@ -481,7 +486,7 @@ Command palette (gtr cd with no arguments, requires fzf):
   enter       cd into selected worktree
   ctrl-e      open in editor
   ctrl-a      start AI tool
-  ctrl-d      delete worktree (with confirmation)
+  ctrl-d      remove worktree (with confirmation)
   ctrl-y      copy files to worktree
   ctrl-r      refresh list
   esc         cancel
@@ -536,14 +541,34 @@ EOF
 cmd_help() {
   local command="${1:-}"
 
-  # No argument: show full help page
   if [ -z "$command" ]; then
-    _help_full
+    cat <<'EOF'
+git gtr - Git worktree runner
+Usage: git gtr <command> [options]
+
+QUICK START
+  git gtr new auth               Create a worktree for auth
+  git gtr list                   Find your worktrees (* marks the current one)
+  git gtr run auth git status    Run a command there
+  git gtr rm auth --dry-run      Preview removal
+
+SWITCH WORKTREES
+  cd "$(git gtr go auth)"        Bash or Zsh, no setup needed
+  gtr cd auth                    With shell integration (git gtr help init)
+  gtr cd                         Picker with fzf and shell integration
+
+MORE COMMANDS
+  pr, editor, ai, copy, mv, clean, config, trust, completion, adapter,
+  doctor, version
+
+Run 'git gtr help <command>' for examples or 'git gtr help --all' for details.
+EOF
     return 0
   fi
 
   # Map aliases to canonical names
   case "$command" in
+    --all)    command="full" ;;
     ls)       command="list" ;;
     rename)   command="mv" ;;
     adapters) command="adapter" ;;
@@ -560,7 +585,7 @@ cmd_help() {
   fi
 }
 
-# Full help page (shown when no command is specified)
+# Expanded reference for git gtr help --all
 _help_full() {
   cat <<'EOF'
 git gtr - Git worktree runner
@@ -600,6 +625,7 @@ CORE COMMANDS (daily workflow):
          --no-copy: skip file copying
          --no-fetch: skip git fetch
          --no-hooks: skip post-create hooks
+         --sparse, --no-sparse: inherit sparse checkout or create a full checkout
          --force: allow same branch in multiple worktrees (requires --name or --folder)
          --name <suffix>: custom folder name suffix (e.g., backend, frontend)
          --folder <name>: custom folder name (replaces default, useful for long branches)

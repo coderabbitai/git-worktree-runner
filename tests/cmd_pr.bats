@@ -295,7 +295,16 @@ SCRIPT
   [ ! -e "$TEST_WORKTREES_DIR/feature-from-pr/hook-marker" ]
   [[ "$output" == *"copying failed"* ]]
   [[ "$output" != *"Worktree created:"* ]]
-  [[ "$output" != *"Next steps:"* ]]
+  [[ "$output" != *"  # Open in editor"* ]]
+}
+
+@test "pr explains how to find the checkout after postCreate fails" {
+  git config gtr.hook.postCreate 'exit 7'
+  run "$PROJECT_ROOT/bin/gtr" pr 123 --remote origin --yes
+  [ "$status" -ne 0 ]
+  [ -d "$TEST_WORKTREES_DIR/feature-from-pr" ]
+  [[ "$output" == *"$TEST_WORKTREES_DIR/feature-from-pr"*"postCreate failed"*"git gtr list"* ]]
+  [[ "$output" != *"Worktree created:"* ]]
 }
 
 @test "cmd_pr treats an option-shaped remote as a fetch operand" {
@@ -604,6 +613,12 @@ SCRIPT
   [ "$status" -eq 0 ]
   [ "$(git -C "$TEST_WORKTREES_DIR/feature-from-pr-review" rev-parse HEAD)" = "$TEST_PR_SHA" ]
   [ "$(git -C "$TEST_WORKTREES_DIR/existing" rev-parse HEAD)" = "$TEST_PR_SHA" ]
+  assert_next_steps_suggestions feature-from-pr-review "$TEST_WORKTREES_DIR/feature-from-pr-review"
+
+  run "$PROJECT_ROOT/bin/gtr" pr 123 --force --name review --no-copy --no-hooks --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'cd "$(git gtr go feature-from-pr-review)"'* ]]
+
   git -C "$TEST_WORKTREES_DIR/existing" commit --allow-empty -m "local ahead" --quiet
   local original_tip
   original_tip=$(git rev-parse feature/from-pr)

@@ -137,6 +137,9 @@ _git_gtr() {
 
   # Commands that take branch names or '1' for main repo
   case "$cmd" in
+    help)
+      COMPREPLY=($(compgen -W "--all new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust" -- "$cur"))
+      ;;
     rm)
       if [[ "$cur" == -* ]]; then
         COMPREPLY=($(compgen -W "--delete-branch --force --yes --dry-run -n" -- "$cur"))
@@ -327,6 +330,11 @@ _git-gtr() {
   branches=(${(f)"$(git branch --format='%(refname:short)' 2>/dev/null)"})
   # Add special ID '1' for main repo
   all_options=("1" "${branches[@]}")
+
+  if (( CURRENT >= 4 )) && [[ $words[3] == help ]]; then
+    _arguments '--all[Show the expanded reference]' '1:command:(new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust)'
+    return
+  fi
 
   # Early handler for `new` command - handle all positions
   if (( CURRENT >= 4 )) && [[ $words[3] == new ]]; then
@@ -586,6 +594,8 @@ complete -c git -n '__fish_git_gtr_using_command init' -l as -d 'Custom function
 complete -f -c git -n '__fish_git_gtr_needs_command' -a trust -d 'Trust .gtrconfig commands'
 complete -f -c git -n '__fish_git_gtr_needs_command' -a version -d 'Show version'
 complete -f -c git -n '__fish_git_gtr_needs_command' -a help -d 'Show help'
+complete -f -c git -n '__fish_git_gtr_using_command help' -l all -d 'Show the expanded reference'
+complete -f -c git -n '__fish_git_gtr_using_command help' -a 'new pr go run copy editor ai rm mv rename ls list clean doctor adapter config completion init trust'
 
 # New command options
 complete -c git -n '__fish_git_gtr_using_command new' -l from -d 'Base ref' -r
