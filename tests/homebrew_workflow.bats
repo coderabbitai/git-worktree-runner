@@ -43,10 +43,12 @@ setup() {
 
   # Never call the real curl or gh: unexpected arguments fail the test.
   curl() {
+    [ -z "${GH_TOKEN:-}" ] || return 99
     [ "$*" = "-fsSL --retry 3 $EXPECTED_URL -o release.tar.gz" ] || return 99
     cp "$HOMEBREW_FIXTURE/archive.tar.gz" release.tar.gz
   }
   gh() {
+    [ "${GH_TOKEN:-}" = local-test-token ] || return 99
     local endpoint=repos/coderabbitai/homebrew-tap/contents/Formula/git-gtr.rb
     if [ "$*" = "api $endpoint" ]; then
       printf 'GET\n' >> "$HOMEBREW_FIXTURE/api.log"
@@ -76,16 +78,25 @@ setup() {
   }
   export -f curl gh
 
-  # Extract the sole run block without copying the behavior under test.
+  # Run the two steps in separate shells, as Actions does.
   awk '
-    /^        run: \|$/ { in_run = 1; next }
-    in_run && /^          / { print substr($0, 11); next }
-    in_run && /^$/ { print; next }
-    in_run { exit }
-    END { if (!in_run) exit 1 }
-  ' "$PROJECT_ROOT/.github/workflows/homebrew.yml" > workflow.sh
-  [ -s workflow.sh ]
-  bash -n workflow.sh
+    /^        run: \|$/ { step++; file = "step-" step ".sh"; next }
+    file && /^          / { print substr($0, 11) > file; next }
+    file && /^$/ { print > file; next }
+    { file = "" }
+    END { if (step != 2) exit 1 }
+  ' "$PROJECT_ROOT/.github/workflows/homebrew.yml"
+  bash -n step-1.sh
+  bash -n step-2.sh
+  cat > workflow.sh <<'SCRIPT'
+set -eu
+export GITHUB_ENV="$PWD/job.env"
+GH_TOKEN='' bash step-1.sh
+IFS= read -r assignment < "$GITHUB_ENV"
+[[ "$assignment" == RELEASE_URL=* ]]
+export RELEASE_URL="${assignment#RELEASE_URL=}"
+bash step-2.sh
+SCRIPT
 }
 
 write_formula() {
@@ -106,6 +117,22 @@ assert_updated_formula() {
   cmp expected.rb tap.rb
   [ "$(cat api.log)" = $'GET\nPUT' ]
   [ "$(cat message.txt)" = $'git-gtr 2.8.0\n\nAutomated update from https://github.com/coderabbitai/git-worktree-runner' ]
+}
+
+@test "Homebrew rejects invalid tags before downloading the archive" {
+  TAG_NAME=v2.8.0-rc1 run bash workflow.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Expected a stable release tag"* ]]
+  [ ! -e release.tar.gz ]
+  [ ! -s api.log ]
+}
+
+@test "Homebrew stops before API access without the environment token" {
+  unset GH_TOKEN
+  run bash workflow.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Missing homebrew environment secret"* ]]
+  [ ! -s api.log ]
 }
 
 @test "Homebrew skips when both URL and archive checksum match" {
