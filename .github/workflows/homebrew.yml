@@ -10,7 +10,7 @@ on:
         required: true
         type: string
 
-permissions: read-all
+permissions: {}
 
 # mislav/bump-homebrew-formula-action rejects the HTTP 303 redirects GitHub
 # now serves for tarball URLs (mislav/bump-homebrew-formula-action#340), so
@@ -19,19 +19,34 @@ jobs:
   homebrew:
     name: Bump Homebrew formula
     runs-on: ubuntu-latest
-    if: ${{ !github.event.release.prerelease }}
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    environment: homebrew
+    env:
+      TAG_NAME: ${{ github.event.release.tag_name || inputs.tag-name }}
     steps:
-      - name: Bump Formula/git-gtr.rb in coderabbitai/homebrew-tap
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag-name }}
+      - name: Check release tag and download the archive
         run: |
           set -euo pipefail
 
-          version="${TAG_NAME#v}"
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a stable release tag (vMAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
           url="https://github.com/coderabbitai/git-worktree-runner/archive/refs/tags/${TAG_NAME}.tar.gz"
-
           curl -fsSL --retry 3 "$url" -o release.tar.gz
+          echo "RELEASE_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Bump Formula/git-gtr.rb in coderabbitai/homebrew-tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_FORMULA_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Missing homebrew environment secret HOMEBREW_FORMULA_TOKEN}"
+
+          version="${TAG_NAME#v}"
+          url="$RELEASE_URL"
           sha256=$(sha256sum release.tar.gz | awk '{print $1}')
 
           gh api repos/coderabbitai/homebrew-tap/contents/Formula/git-gtr.rb > formula.json
